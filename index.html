@@ -1,0 +1,1294 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="ORBIS — живой 3D-глобус из точек, где видно всех, кто сейчас на сайте, и бот Орби со своим мозгом.">
+<title>ORBIS — живой глобус</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;700&family=Unbounded:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: тихий ночной космос, без неона, белое стекло как в iOS
+   IDEA: планета из пыли — прозрачный шар из точек, где поднимаются холмы, летают самолёты и стоят люди
+   PICTURE: крупный WebGL-глобус: дышащие бугорки суши, холм под каждым человеком, самолёты с точечным следом
+   COLOUR and TYPE: графитовый фон, белые точки, белые стеклянные панели с тёмным текстом; Unbounded + Manrope
+   LAYOUT: глобус живёт на фоне всех страниц и переезжает; страницы — белые Liquid Glass карточки */
+:root{color-scheme:dark;--bg:#050608;--ink:#f4f6fa;--mute:rgba(235,240,250,.64);--line:rgba(255,255,255,.10)}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;background:var(--bg);color:var(--ink)}
+body{font:16px/1.55 Manrope,-apple-system,system-ui,sans-serif;overflow-x:clip;-webkit-font-smoothing:antialiased}
+button,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+a{color:inherit}
+:focus-visible{outline:2px solid #6f8cff;outline-offset:2px}
+
+/* ---------- белое Liquid Glass ---------- */
+.glass{--ink:#0e1016;--mute:rgba(14,16,22,.56);--line:rgba(14,16,22,.09);color:var(--ink);position:relative;isolation:isolate;
+  background:linear-gradient(160deg,rgba(255,255,255,.96),rgba(248,249,252,.88) 50%,rgba(255,255,255,.93));
+  -webkit-backdrop-filter:blur(24px) saturate(190%);backdrop-filter:blur(24px) saturate(190%);
+  box-shadow:inset 0 1px 0 #fff,inset 0 -1px 0 rgba(14,16,22,.05),inset 0 0 22px rgba(255,255,255,.55),0 22px 50px rgba(0,0,0,.45),0 2px 8px rgba(0,0,0,.25)}
+.glass::before{content:"";position:absolute;inset:0;border-radius:inherit;padding:1.2px;pointer-events:none;z-index:2;
+  background:linear-gradient(135deg,#fff,rgba(255,255,255,.4) 30%,rgba(14,16,22,.10) 60%,rgba(255,255,255,.9));
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0)}
+.glass::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:-1;
+  background:radial-gradient(120% 70% at 15% -10%,rgba(255,255,255,.9),transparent 55%)}
+html.lgx .glass{backdrop-filter:url(#lg) blur(18px) saturate(190%)}
+html.lgx .glass.calm{backdrop-filter:blur(24px) saturate(190%)}
+
+.stage{position:fixed;inset:0;z-index:0}
+#bg,#ov{position:absolute;inset:0;width:100%;height:100%;display:block}
+#ov{cursor:grab;touch-action:pan-y}
+#ov:active{cursor:grabbing}
+
+.top{position:fixed;inset:0 0 auto 0;z-index:6;display:flex;align-items:center;gap:10px;padding:16px max(3vw,16px);pointer-events:none}
+.top>*{pointer-events:auto}
+.brand{font:700 18px/1 Unbounded,sans-serif;letter-spacing:.02em;padding:13px 18px;border-radius:99px;text-decoration:none}
+.nav{display:flex;gap:4px;padding:5px;border-radius:99px;margin:0 auto}
+.nav a{display:flex;align-items:center;gap:6px;min-height:40px;padding:0 18px;border-radius:99px;text-decoration:none;color:var(--mute);font-weight:600;font-size:14px;white-space:nowrap;transition:color .2s,background .2s}
+.nav a:hover{color:var(--ink)}
+.nav a[aria-current=page]{color:var(--ink);background:rgba(14,16,22,.08);box-shadow:inset 0 1px 2px rgba(14,16,22,.08)}
+.nav svg{width:18px;height:18px;flex:none}
+.nav a[hidden]{display:none}
+.pill{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 18px;border-radius:99px;font-size:14px;white-space:nowrap}
+.live{width:8px;height:8px;border-radius:50%;background:#26a96c}
+.live.off{background:#9aa0ab}
+
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 20px;border:0;border-radius:99px;font-weight:600;font-size:15px;text-decoration:none;transition:transform .15s,filter .15s}
+.btn:hover{filter:brightness(.96)}
+.btn:active{transform:scale(.97)}
+.btn.pri{background:#fff;color:#0a0b10;box-shadow:inset 0 -1px 0 rgba(0,0,0,.08),0 8px 22px rgba(0,0,0,.35)}
+.glass .btn.pri{background:#0e1016;color:#fff;box-shadow:0 6px 16px rgba(14,16,22,.25)}
+.glass .btn.pri:hover{filter:brightness(1.3)}
+.btn.pri::before,.btn.pri::after{display:none}
+.btn.soft{background:rgba(14,16,22,.07);color:#0e1016}
+.btn:disabled{opacity:.42;cursor:not-allowed;filter:none;transform:none}
+.in{flex:1;min-height:44px;padding:0 16px;border-radius:99px;border:0;background:rgba(14,16,22,.06);box-shadow:inset 0 1px 2px rgba(14,16,22,.10),inset 0 0 0 1px rgba(14,16,22,.06);font-size:16px;color:#0e1016}
+.in::placeholder{color:rgba(14,16,22,.42)}
+textarea.in{border-radius:20px;padding:12px 16px;resize:vertical}
+
+main{position:relative;z-index:2;pointer-events:none}
+.page{min-height:100vh;min-height:100dvh;padding:96px max(3vw,16px) 28px}
+.page[hidden]{display:none}
+.page>*{pointer-events:auto}
+.home{display:flex;flex-direction:column;justify-content:flex-end}
+.home h1{margin:0;font:700 clamp(56px,10vw,150px)/.92 Unbounded,sans-serif;letter-spacing:-.03em;text-wrap:balance;overflow-wrap:anywhere;text-shadow:0 4px 40px rgba(0,0,0,.6);pointer-events:none}
+.lead{margin:16px 0 0;color:var(--mute);font-size:17px;max-width:40ch;text-shadow:0 2px 16px rgba(0,0,0,.8);pointer-events:none}
+.lead b{color:var(--ink)}
+.notice[hidden]{display:none}
+.notice{display:inline-block;margin-top:14px;padding:10px 16px;border-radius:18px;font-size:15px;max-width:60ch;align-self:flex-start}
+.cta{display:flex;gap:10px;flex-wrap:wrap;margin-top:22px;align-self:flex-start}
+.card{width:min(560px,100%);border-radius:32px;padding:24px;display:flex;flex-direction:column;height:calc(100vh - 124px);height:calc(100dvh - 124px);max-height:800px}
+.card h2{margin:0;font:700 clamp(26px,3vw,34px)/1.1 Unbounded,sans-serif}
+.card .sub{margin:6px 0 16px;color:var(--mute);font-size:15px}
+.scroll{flex:1;overflow-y:auto;margin:0 -6px;padding:0 6px;scrollbar-width:thin;scrollbar-color:rgba(14,16,22,.2) transparent}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.lbl2{font-size:13px;color:var(--mute);margin:0 0 6px 4px}
+.city{position:relative;margin-bottom:14px}
+.cityres{position:absolute;left:0;right:0;top:calc(100% + 6px);z-index:5;border-radius:22px;padding:6px;display:grid;gap:2px}
+.cityres[hidden]{display:none}
+.cityres button{display:flex;justify-content:space-between;gap:10px;min-height:44px;padding:0 14px;border:0;border-radius:16px;background:none;text-align:left;font-size:15px}
+.cityres button:hover,.cityres button:focus-visible{background:rgba(14,16,22,.07)}
+.now{font-size:13px;color:var(--mute);margin:6px 0 0 4px}
+.now b{color:var(--ink)}
+.list{list-style:none;margin:0;padding:0}
+.list li{display:flex;align-items:center;gap:12px;padding:12px 4px;border-bottom:1px solid var(--line)}
+.dot{flex:none;width:11px;height:11px;border-radius:50%;box-shadow:0 0 0 1.5px rgba(14,16,22,.22)}
+.who{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sm{font-size:13px;color:var(--mute);white-space:nowrap}
+.tag{font-size:12px;padding:2px 9px;border-radius:99px;background:rgba(14,16,22,.07);color:var(--mute)}
+.empty{color:var(--mute);font-size:14px;padding:18px 4px}
+.send{display:flex;gap:8px;padding-top:12px}
+.hint{font-size:13px;color:var(--mute);margin:10px 2px 0}
+.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:4px 0 6px}
+.stat{padding:14px 16px;border-radius:22px;background:rgba(14,16,22,.05);box-shadow:inset 0 0 0 1px rgba(14,16,22,.05)}
+.stat b{display:block;font:700 30px/1.1 Unbounded,sans-serif}
+.field{display:grid;gap:6px;margin-bottom:12px;font-size:14px;color:var(--mute)}
+h3{margin:20px 0 8px;font-size:17px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:9px 6px;border-bottom:1px solid var(--line)}
+th{color:var(--mute);font-weight:500}
+td.n{text-align:right;font-variant-numeric:tabular-nums}
+.foot{color:var(--mute);font-size:13px;margin-top:18px;max-width:60ch;pointer-events:none}
+
+.bmlog{display:flex;flex-direction:column;gap:10px;padding:4px 0 8px}
+.bm{max-width:88%;padding:10px 14px;border-radius:20px;font-size:15px;line-height:1.5;overflow-wrap:anywhere}
+.bm.me{align-self:flex-end;background:#0e1016;color:#fff;border-bottom-right-radius:6px}
+.bm.bot{align-self:flex-start;background:rgba(14,16,22,.05);box-shadow:inset 0 0 0 1px rgba(14,16,22,.06);border-bottom-left-radius:6px}
+.bm.full{max-width:100%;width:100%}
+.bm h4{margin:2px 0 6px;font:700 18px/1.25 Unbounded,sans-serif}
+.bm p{margin:0 0 8px}.bm p:last-child{margin-bottom:0}
+.bm ul{margin:4px 0 8px;padding-left:20px}.bm li{margin-bottom:6px}
+.qz{margin:10px 0;padding:12px;border-radius:18px;background:#fff;box-shadow:0 1px 4px rgba(14,16,22,.08)}
+.qq{margin:0 0 8px!important;font-weight:600}
+.qo{display:grid;gap:6px}
+.qo button{min-height:44px;text-align:left;padding:8px 14px;border-radius:14px;border:0;background:rgba(14,16,22,.06);font-size:15px;color:#0e1016}
+.qo button:hover:not(:disabled){background:rgba(14,16,22,.11)}
+.qo button:disabled{cursor:default}
+.qo button.ok{background:#d6f1e2;color:#0b5e36}
+.qo button.bad{background:#fadcdc;color:#8f1d1d}
+.qe{margin:8px 0 0!important;font-size:13px;color:var(--mute)}
+.score{font-weight:700}
+.ans{display:block;font:700 24px/1.2 Unbounded,sans-serif;margin:2px 0 8px!important}
+.cb{margin:10px 0;border-radius:16px;overflow:hidden;background:#0e1016;box-shadow:0 6px 18px rgba(14,16,22,.18)}
+.cbh{display:flex;align-items:center;gap:6px;padding:7px 8px 7px 14px;background:#171a22;color:#aeb4c2;font-size:12px;font-weight:600}
+.cbh span{margin-right:auto}
+.cbh button{min-height:32px;padding:0 12px;border:0;border-radius:99px;background:rgba(255,255,255,.1);color:#fff;font-size:12px;font-weight:600}
+.cbh button:hover{background:rgba(255,255,255,.18)}
+pre.code{margin:0;padding:14px;max-height:420px;overflow:auto;color:#e6e9f0;font:12.5px/1.6 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;tab-size:4;white-space:pre}
+.tk{color:#c4a7ff}.ts{color:#9fe3a8}.tc{color:#7d8597;font-style:italic}.tn{color:#f5bd7a}
+.pv{margin:10px 0;border-radius:18px;overflow:auto;max-height:520px;box-shadow:0 0 0 1px rgba(14,16,22,.1),0 8px 24px rgba(14,16,22,.12)}
+iframe.run{display:block;width:100%;height:400px;border:0;border-radius:16px;margin:8px 0;background:#fff;box-shadow:0 0 0 1px rgba(14,16,22,.1)}
+details.dc summary{cursor:pointer;font-weight:600;font-size:14px;min-height:40px;display:flex;align-items:center}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.chip{min-height:40px;padding:0 14px;border-radius:99px;border:0;background:rgba(14,16,22,.07);font-size:13px;font-weight:600;color:#0e1016}
+.chip:hover{background:rgba(14,16,22,.12)}
+.kw{display:inline-block;padding:2px 10px;border-radius:99px;background:rgba(14,16,22,.06);font-size:13px;margin:2px 2px 0 0}
+.src{font-size:13px;color:var(--mute);margin-top:8px!important}
+.src a{color:#2c4bd1;text-decoration:none}.src a:hover{text-decoration:underline}
+.typing{display:inline-flex;gap:4px;margin-left:6px;vertical-align:middle}
+.typing i{width:6px;height:6px;border-radius:50%;background:currentColor;opacity:.35;animation:bl 1.2s infinite}
+.typing i:nth-child(2){animation-delay:.2s}.typing i:nth-child(3){animation-delay:.4s}
+@keyframes bl{40%{opacity:1}}
+.card.wide{width:min(700px,100%)}
+.brainnote{font-size:12px;color:var(--mute);margin:8px 2px 0}
+@media(max-width:900px){.card.wide{margin-top:min(8vh,70px);height:calc(100dvh - 188px - min(8vh,70px))}}
+@media(prefers-reduced-motion:reduce){.typing i{animation:none;opacity:.7}}
+#toasts{position:fixed;left:50%;top:82px;transform:translateX(-50%);z-index:9;display:flex;flex-direction:column;gap:8px;align-items:center;pointer-events:none}
+.toast{padding:11px 18px;border-radius:99px;font-size:14px;animation:tin .3s cubic-bezier(.2,.9,.3,1.3)}
+@keyframes tin{from{opacity:0;transform:translateY(-8px) scale(.96)}}
+
+@media(max-width:900px){
+ .nav{position:fixed;left:50%;bottom:max(14px,env(safe-area-inset-bottom));transform:translateX(-50%);margin:0;z-index:7}
+ .nav a{flex-direction:column;gap:2px;min-height:52px;padding:6px 18px;font-size:11px}
+ .top .brand{margin-right:auto}
+ .page{padding:84px 16px 104px}
+ .card{height:calc(100vh - 188px - min(22vh,190px));height:calc(100dvh - 188px - min(22vh,190px));min-height:420px;margin-top:min(22vh,190px);padding:20px}
+ #toasts{top:76px}
+}
+@media(max-width:600px){
+ .stats{grid-template-columns:minmax(0,1fr)}
+ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;color:var(--mute)}.stack td:empty{display:none}
+ .pill .lbl{display:none}
+}
+@media(prefers-reduced-motion:reduce){.toast{animation:none}.btn,.nav a{transition:none}}
+</style>
+<script src="firebase-config.js"></script>
+<script src="platform.js"></script>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <filter id="lg" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+    <feTurbulence type="fractalNoise" baseFrequency="0.006 0.009" numOctaves="2" seed="7" result="n"/>
+    <feGaussianBlur in="n" stdDeviation="3" result="nb"/>
+    <feDisplacementMap in="SourceGraphic" in2="nb" scale="30" xChannelSelector="R" yChannelSelector="G"/>
+  </filter>
+</svg>
+
+<div class="stage" id="stage">
+  <canvas id="bg" aria-hidden="true"></canvas>
+  <canvas id="ov" aria-label="Глобус из точек с холмами и самолётами: каждый огонёк — человек, который сейчас на сайте"></canvas>
+</div>
+
+<header class="top">
+  <a class="brand glass" id="brand" href="#home">ORBIS</a>
+  <nav class="nav glass" aria-label="Страницы">
+    <a href="#home" data-p="home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>Главная</a>
+    <a href="#online" data-p="online"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><circle cx="17" cy="9" r="2.6"/><path d="M16.5 14.6c2.4.2 4.2 1.9 5 4.6"/></svg>Онлайн</a>
+    <a href="#bot" data-p="bot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="7" width="16" height="12" rx="4"/><path d="M12 7V4M9 12.5h.01M15 12.5h.01M9.5 16h5" stroke-linecap="round"/></svg>Бот</a>
+    <a href="#admin" data-p="admin" id="navAdmin" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z" stroke-linejoin="round"/></svg>Админ</a>
+  </nav>
+  <div class="pill glass" title="Сейчас на сайте"><span class="live off" id="liveDot"></span><b id="onlineN">1</b><span class="lbl">онлайн</span></div>
+</header>
+
+<main>
+  <section class="page home" id="p-home">
+    <h1 id="name">ORBIS</h1>
+    <p class="lead" id="meta">Подключаюсь к остальным…</p>
+    <div class="notice glass" id="notice" hidden></div>
+    <div class="cta"><a class="btn pri" href="#bot">Спросить Орби</a><a class="btn glass" href="#online">Кто сейчас здесь</a><a class="btn glass" href="#online" id="pickCityCta">Указать свой город</a></div>
+    <p class="foot">Наведи курсор на глобус — точки расступятся. Крути его мышкой или пальцем.</p>
+  </section>
+
+  <section class="page" id="p-online" hidden>
+    <div class="card glass calm">
+      <h2>Кто сейчас здесь</h2>
+      <p class="sub" id="onlineSub">Каждый человек — огонёк с холмом на глобусе</p>
+      <p class="lbl2">Твой ник</p>
+      <div class="row" style="margin-bottom:14px"><input class="in" id="nick" maxlength="24" placeholder="Как тебя показывать" autocomplete="off" aria-label="Твой ник"><button class="btn soft" id="saveNick">Сохранить</button></div>
+      <p class="lbl2">Твой город — по нему ты стоишь на глобусе</p>
+      <div class="city">
+        <input class="in" id="cityIn" style="width:100%" placeholder="Начни вводить: Симферополь, Осло…" autocomplete="off" aria-label="Найти город" role="combobox" aria-expanded="false" aria-controls="cityRes">
+        <div class="cityres glass calm" id="cityRes" role="listbox" hidden></div>
+        <p class="now" id="cityNow"></p>
+      </div>
+      <div class="scroll"><ul class="list" id="people"></ul></div>
+      <div class="row" style="margin-top:14px"><button class="btn pri" id="pingBtn">Отправить сигнал всем</button></div>
+      <p class="hint">Сигнал разойдётся волной на твоём месте на глобусе у всех, кто сейчас на сайте.</p>
+    </div>
+  </section>
+
+  <section class="page" id="p-bot" hidden>
+    <div class="card glass calm wide">
+      <h2>Орби</h2>
+      <p class="sub">Спроси что угодно — Орби ответит сам или найдёт в интернете. Он учится у всех, кто с ним говорит.</p>
+      <p class="sm" id="botStats" style="margin:-8px 0 12px;white-space:normal">Подключаю общую память…</p>
+      <div class="scroll" id="botScroll"><div class="bmlog" id="botLog" aria-live="polite"></div></div>
+      <form class="send" id="botForm">
+        <input class="in" id="botIn" maxlength="200" placeholder="Спроси что угодно…" autocomplete="off" aria-label="Сообщение для Орби">
+        <button class="btn pri" id="botSend">Спросить</button>
+      </form>
+      <p class="brainnote">Мозг Орби — свой алгоритм без нейросети: понимает опечатки, ведёт разговор, пишет код, собирает дизайн, ищет в интернете и учится на оценках людей. Вопросы и ответы попадают в общую память — не пиши личное.</p>
+    </div>
+  </section>
+
+  <section class="page" id="p-admin" hidden>
+    <div class="card glass calm">
+      <h2>Админ-панель</h2>
+      <p class="sub">Видишь только ты</p>
+      <div class="scroll">
+        <div class="stats">
+          <div class="stat"><b id="sOnline">0</b><span class="sm">онлайн сейчас</span></div>
+          <div class="stat"><b id="sMembers">0</b><span class="sm">всего заходили</span></div>
+        </div>
+        <h3>Сайт</h3>
+        <label class="field">Название<input class="in" id="cfgName" maxlength="24"></label>
+        <label class="field">Объявление на главной (пусто — скрыто)<textarea class="in" id="cfgNotice" maxlength="140" rows="2"></textarea></label>
+        <div class="row"><button class="btn pri" id="cfgSave">Сохранить</button><span class="sm" id="cfgMsg"></span></div>
+        <h3>Память Орби</h3>
+        <p class="sm" id="memStat" style="white-space:normal"></p>
+        <table class="stack"><thead><tr><th>Вопрос / фраза</th><th>Ответ</th><th>Тип</th><th></th></tr></thead><tbody id="memList"></tbody></table>
+        <h3>Пользователи</h3>
+        <table class="stack"><thead><tr><th>Имя</th><th>Город</th><th>Заходов</th><th>Последний раз</th></tr></thead><tbody id="memRows"></tbody></table>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div id="toasts" aria-live="polite"></div>
+
+<script>
+{
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const hash=s=>{let h=2166136261;for(const ch of String(s)){h^=ch.charCodeAt(0);h=Math.imul(h,16777619)}return h>>>0};
+const PAL=['#e8a9af','#9fd1b5','#e7cf8f','#c2aee0','#97c3e0','#e3b48c'];
+const MECOL='#ffffff',MEDARK='#0e1016';
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+try{const b=navigator.userAgentData&&navigator.userAgentData.brands;if(b&&b.some(x=>/Chrom/.test(x.brand)))document.documentElement.classList.add('lgx')}catch(e){}
+const use=n=>(window.claude&&window.claude.use)?Promise.resolve(window.claude.use(n)).catch(()=>null):Promise.resolve(null);
+const ago=t=>{if(!t)return '—';const s=(Date.now()-t)/1000;if(s<60)return 'только что';if(s<3600)return Math.floor(s/60)+' мин назад';if(s<86400)return Math.floor(s/3600)+' ч назад';return new Date(t).toLocaleDateString('ru-RU',{day:'numeric',month:'short'})};
+function toast(t){const d=document.createElement('div');d.className='toast glass calm';d.textContent=t;$('#toasts').append(d);setTimeout(()=>d.remove(),3800)}
+
+/* ---------- города ---------- */
+const CITIES=[['Симферополь',44.95,34.1],['Севастополь',44.6,33.52],['Ялта',44.5,34.17],['Керчь',45.36,36.47],['Феодосия',45.03,35.38],['Евпатория',45.19,33.37],['Москва',55.75,37.62],['Санкт-Петербург',59.94,30.31],['Краснодар',45.04,38.98],['Ростов-на-Дону',47.23,39.72],['Сочи',43.6,39.73],['Казань',55.79,49.12],['Нижний Новгород',56.33,44],['Екатеринбург',56.84,60.6],['Новосибирск',55.03,82.92],['Самара',53.2,50.15],['Уфа',54.74,55.97],['Пермь',58.01,56.25],['Воронеж',51.66,39.2],['Волгоград',48.71,44.51],['Омск',54.99,73.37],['Красноярск',56.01,92.87],['Иркутск',52.29,104.3],['Хабаровск',48.48,135.08],['Владивосток',43.12,131.89],['Калининград',54.71,20.51],['Мурманск',68.97,33.08],['Киев',50.45,30.52],['Харьков',49.99,36.23],['Одесса',46.48,30.72],['Днепр',48.46,35.05],['Львов',49.84,24.03],['Минск',53.9,27.56],['Гомель',52.44,30.98],['Брест',52.1,23.69],['Осло',59.91,10.75],['Берген',60.39,5.32],['Тронхейм',63.43,10.39],['Ставангер',58.97,5.73],['Тромсё',69.65,18.96],['Стокгольм',59.33,18.07],['Хельсинки',60.17,24.94],['Копенгаген',55.68,12.57],['Рейкьявик',64.15,-21.94],['Лондон',51.51,-0.13],['Дублин',53.35,-6.26],['Берлин',52.52,13.4],['Мюнхен',48.14,11.58],['Гамбург',53.55,9.99],['Париж',48.86,2.35],['Амстердам',52.37,4.9],['Брюссель',50.85,4.35],['Варшава',52.23,21.01],['Прага',50.08,14.44],['Вена',48.21,16.37],['Будапешт',47.5,19.04],['Рим',41.9,12.5],['Милан',45.46,9.19],['Мадрид',40.42,-3.7],['Барселона',41.39,2.17],['Лиссабон',38.72,-9.14],['Афины',37.98,23.73],['Белград',44.79,20.45],['София',42.7,23.32],['Бухарест',44.43,26.1],['Кишинёв',47.01,28.86],['Рига',56.95,24.11],['Вильнюс',54.69,25.28],['Таллин',59.44,24.75],['Стамбул',41.01,28.98],['Анкара',39.93,32.86],['Анталья',36.9,30.7],['Тбилиси',41.72,44.79],['Ереван',40.18,44.51],['Баку',40.41,49.87],['Алматы',43.24,76.89],['Астана',51.17,71.45],['Ташкент',41.3,69.24],['Бишкек',42.87,74.59],['Душанбе',38.56,68.79],['Дубай',25.2,55.27],['Тель-Авив',32.09,34.78],['Каир',30.04,31.24],['Дели',28.61,77.21],['Мумбаи',19.08,72.88],['Пекин',39.9,116.41],['Шанхай',31.23,121.47],['Гонконг',22.32,114.17],['Токио',35.68,139.69],['Сеул',37.57,126.98],['Бангкок',13.76,100.5],['Сингапур',1.35,103.82],['Джакарта',-6.21,106.85],['Сидней',-33.87,151.21],['Мельбурн',-37.81,144.96],['Окленд',-36.85,174.76],['Нью-Йорк',40.71,-74.01],['Лос-Анджелес',34.05,-118.24],['Чикаго',41.88,-87.63],['Майами',25.76,-80.19],['Торонто',43.65,-79.38],['Ванкувер',49.28,-123.12],['Мехико',19.43,-99.13],['Сан-Паулу',-23.55,-46.63],['Рио-де-Жанейро',-22.91,-43.17],['Буэнос-Айрес',-34.6,-58.38],['Лима',-12.05,-77.04],['Йоханнесбург',-26.2,28.05],['Кейптаун',-33.92,18.42],['Лагос',6.52,3.38],['Найроби',-1.29,36.82]];
+const TZ={'Europe/Simferopol':'Симферополь','Europe/Moscow':'Москва','Europe/Kyiv':'Киев','Europe/Kiev':'Киев','Europe/Minsk':'Минск','Europe/Oslo':'Осло','Europe/Stockholm':'Стокгольм','Europe/Helsinki':'Хельсинки','Europe/London':'Лондон','Europe/Berlin':'Берлин','Europe/Paris':'Париж','Europe/Amsterdam':'Амстердам','Europe/Warsaw':'Варшава','Europe/Madrid':'Мадрид','Europe/Rome':'Рим','Europe/Istanbul':'Стамбул','Europe/Riga':'Рига','Europe/Vilnius':'Вильнюс','Europe/Tallinn':'Таллин','Europe/Chisinau':'Кишинёв','Europe/Prague':'Прага','Europe/Vienna':'Вена','Europe/Copenhagen':'Копенгаген','Europe/Dublin':'Дублин','Europe/Lisbon':'Лиссабон','Europe/Athens':'Афины','Europe/Samara':'Самара','Europe/Volgograd':'Волгоград','Europe/Kaliningrad':'Калининград','Asia/Almaty':'Алматы','Asia/Tashkent':'Ташкент','Asia/Yekaterinburg':'Екатеринбург','Asia/Novosibirsk':'Новосибирск','Asia/Omsk':'Омск','Asia/Krasnoyarsk':'Красноярск','Asia/Irkutsk':'Иркутск','Asia/Vladivostok':'Владивосток','Asia/Tbilisi':'Тбилиси','Asia/Yerevan':'Ереван','Asia/Baku':'Баку','Asia/Dubai':'Дубай','Asia/Kolkata':'Дели','Asia/Shanghai':'Шанхай','Asia/Tokyo':'Токио','Asia/Seoul':'Сеул','America/New_York':'Нью-Йорк','America/Chicago':'Чикаго','America/Los_Angeles':'Лос-Анджелес','America/Sao_Paulo':'Сан-Паулу','Australia/Sydney':'Сидней','Africa/Cairo':'Каир'};
+const cityBy=n=>CITIES.find(c=>c[0]===n);
+let tz='';try{tz=Intl.DateTimeFormat().resolvedOptions().timeZone||''}catch(e){}
+function guessLoc(){const c=cityBy(TZ[tz]);if(c)return [c[1],c[2],c[0]];
+  const off=-new Date().getTimezoneOffset()/60;const reg={Europe:50,Asia:35,America:35,Africa:5,Australia:-28}[tz.split('/')[0]];return [reg??40,off*15,'']}
+const jit=(seed,k)=>(((hash(seed)>>>k)%100)/100-.5)*.5;
+
+/* ---------- точки: суша, океан, контур ---------- */
+const LAND={"land":[[[-168,66],[-162,70],[-156,71.3],[-141,69.6],[-128,70],[-115,68.5],[-95,68],[-85,70],[-80,63],[-90,57],[-82,52],[-78,58],[-76,62],[-65,60],[-61,56],[-56,52],[-60,47],[-66,44.5],[-70,42],[-74,40.5],[-76,37],[-75.5,35],[-81,31],[-80,26],[-81.5,25.2],[-83,29],[-89,30],[-94,29.5],[-97,27.5],[-97.5,22],[-96,19],[-91,18.5],[-90,21],[-87,21.5],[-88,16],[-84,15],[-83.5,11],[-79.5,9],[-77.5,8],[-80,7.5],[-83,8.5],[-86,11.5],[-91.5,14],[-96,15.7],[-105.5,20],[-110,23],[-112,26],[-115,30],[-117,32.5],[-120.5,34.5],[-124,40],[-124,46],[-124.7,48.4],[-127.5,50.5],[-133,55],[-136,58],[-140,59.8],[-147,60.5],[-152,58.5],[-158,56],[-163,54.8],[-158,58],[-162,59.5],[-165,61],[-166,64],[-168,66]],[[-73,78],[-60,82],[-30,83.5],[-12,81.5],[-18,76],[-22,70],[-32,68],[-40,65],[-43,60],[-48,61],[-52,65],[-54,69],[-58,75.5],[-67,76.5],[-73,78]],[[-90,72],[-80,73.5],[-68,70.5],[-62,66.5],[-66,62],[-74,64],[-78,68],[-88,70],[-90,72]],[[-125,72],[-120,76],[-100,79],[-90,81],[-75,83],[-62,82],[-80,76],[-95,74],[-105,73],[-115,70],[-125,72]],[[-77.5,8],[-75,11],[-71.5,12.4],[-68,10.6],[-62,10.7],[-60,8.5],[-57,6],[-52,4.5],[-50,1.8],[-48,-1],[-44,-2.5],[-39,-3.5],[-35,-5.5],[-35,-9],[-39,-13.5],[-39,-18],[-41,-22],[-44.5,-23.2],[-48.5,-26],[-48.6,-28.5],[-52,-32.5],[-54,-34.5],[-58,-34.5],[-57,-37],[-62,-39],[-65,-41],[-63.5,-42.7],[-65.5,-45],[-67.5,-46.5],[-66,-48],[-69,-51],[-68.5,-52.4],[-70,-55],[-73,-53],[-75,-50],[-74,-46],[-73.5,-42],[-73.5,-37],[-71.5,-32],[-71.4,-28],[-70.5,-23],[-70.2,-18.5],[-75,-15.5],[-76.3,-13],[-79.5,-7.5],[-81.2,-6],[-80.5,-2],[-80,0.5],[-78.8,1.5],[-77.5,4],[-77.4,6.7],[-77.5,8]],[[-9.5,37],[-9,43],[-1.5,43.4],[-1.5,46.5],[-4.5,48],[-1.5,49.7],[1.5,50.8],[4,51.5],[5,53.3],[8.5,53.8],[8.3,55.5],[8.2,57],[10.5,57.7],[10.5,56],[12.5,55.5],[11,54],[14,54],[18.5,54.6],[21,55.3],[21.2,57],[24,57.5],[23.5,59.2],[28,59.5],[23,60],[21.4,61],[21.5,63],[25,65],[22,65.8],[17.5,62.5],[17,60.7],[19,59.8],[16.5,57],[14.3,56],[12.6,56.3],[11,58.8],[7.5,58],[5.5,59],[5,62],[10,64],[13,66.5],[16,68.5],[20,69.8],[25,71],[30,70],[33,69.3],[40,67.8],[41,66.5],[34,66],[37,64],[44,66],[44,68.5],[53,68.5],[58,68.7],[66,69.5],[68,72.5],[73,71],[72,67],[80,73],[87,74],[100,77],[105,78],[113,73.5],[127,73],[140,72.5],[150,71.5],[160,70],[170,70],[180,68.5],[190,66],[186,64.5],[180,65],[178,62.5],[172,60.5],[163,59.8],[163,57],[156,51],[156.5,57.5],[160,61],[154,59.2],[143,59.3],[137,54.5],[141,52.5],[140,48],[135,43.5],[130,42.5],[129.5,37],[126.5,34.5],[126.3,37.7],[124.5,39.7],[121,40.8],[122,39],[117.7,39],[119,37],[122.5,37],[120,34],[121.9,30.9],[121.5,28],[119.5,25.5],[116,22.8],[110,21],[109,21.5],[106.5,20],[105.7,18.5],[108.8,15.5],[109,11.5],[105,8.6],[104.8,10.3],[100,13.5],[100,12],[99,10],[100.5,7],[103,5],[103.5,1.3],[101,2.8],[98.3,8],[98.5,13],[97.5,16.5],[94.3,16],[94,19],[92,21.5],[89,21.8],[86.5,20],[80.2,15.5],[80,10],[77.5,8],[76,10],[73,17],[72.8,21],[69,22.5],[67,24.8],[61.5,25.2],[57,25.7],[56.3,27],[51,27.8],[48.5,30],[50,26],[51.5,24.5],[56,26.2],[57.8,23],[59.8,22.5],[57.8,19],[55,17],[52,16],[45,12.8],[43.3,12.7],[42.7,16],[39,21.5],[35,28],[34.3,28],[33,31],[34.9,32.5],[35.9,36],[32,36.3],[27.3,36.8],[26.5,39.5],[28.5,41.2],[26,40.6],[24,40.5],[22.8,40.3],[24,38],[22.5,36.5],[21,38],[19.5,40.5],[19.5,42],[16,43.5],[13.7,45.7],[12.3,45.3],[13.6,43.5],[16,41.4],[18.5,40.2],[16,38],[15.8,40],[12.5,41.8],[10.3,43.7],[8.5,44.3],[6.5,43.1],[3.2,43.2],[3.2,41.8],[0.8,41],[-0.5,39],[0,38.5],[-2,36.7],[-5.6,36],[-6.4,36.9],[-9,37],[-9.5,37]],[[-17,21],[-16.5,24],[-13,27.7],[-9.8,29.5],[-9.5,32.5],[-6.8,34],[-5.8,35.8],[-2,35.1],[3,36.8],[10,37.3],[11,35.5],[10,34],[11.5,33],[15,32.3],[19.5,30.5],[20.5,32.5],[23,32.6],[25,31.7],[29,30.9],[32.3,31.3],[34.2,31.2],[34.5,28],[33,28.5],[32.5,30],[35.5,24],[37,21],[38.5,18],[39.5,15.5],[43.2,12.3],[44,10.5],[51.2,11.8],[51,10.5],[49,6],[46,2],[42,-1],[40,-3.5],[39,-6.5],[40.4,-10.5],[40.5,-15],[35.5,-22],[35.5,-24],[32.8,-26],[32.4,-29],[30,-31.5],[27,-33.5],[22,-34],[18.4,-34.2],[18,-32],[15.5,-27],[14.5,-22.5],[11.8,-17],[13.5,-12],[13,-8.5],[12.2,-5.5],[9,-1],[9.5,3.5],[8.5,4.5],[5.8,4.3],[4.5,6.3],[1.5,6.1],[-2,4.8],[-7.5,4.4],[-11.5,6.9],[-13.3,9],[-15,11],[-16.7,12.5],[-17.5,14.7],[-16.5,16.5],[-16,19],[-17,21]],[[44,-25],[47,-25],[50.5,-15.5],[49.3,-12],[47,-15.5],[44,-17],[43.3,-22],[44,-25]],[[113.5,-22],[114,-26],[115,-34],[118,-35],[123.5,-34],[126,-32.3],[131,-31.5],[135,-34.7],[137.8,-33.5],[138,-35.6],[140,-38],[144,-38.3],[146.4,-39.1],[150,-37.5],[153,-32],[153.6,-28],[153,-25],[150.8,-22.5],[146.3,-19],[145.4,-15],[143.5,-14],[142.5,-10.7],[141.5,-13],[141.6,-17],[139.5,-17.5],[136,-15.5],[136.8,-12.3],[132.5,-11.4],[130,-13],[129.2,-15],[126,-14],[122.2,-17.2],[121,-19.5],[117,-20.6],[113.5,-22]],[[144.6,-40.7],[148.3,-40.9],[148,-43.2],[145.5,-43.5],[144.6,-40.7]],[[172.7,-34.4],[174.5,-36],[178.5,-37.7],[177,-39.5],[175,-41.6],[173.8,-39.2],[174.5,-37],[172.7,-34.4]],[[172.8,-40.5],[174.3,-41.7],[172.7,-43.8],[171,-45],[169,-46.7],[166.5,-46],[168.3,-44],[171.5,-41.5],[172.8,-40.5]],[[130,31.5],[131.5,31.5],[132,33.8],[135.2,33.6],[136.8,34.5],[139.8,35],[140.8,35.7],[141,38.3],[142,39.6],[141.4,41.4],[140.5,41.5],[140,40],[139.5,38.2],[137,37],[136,35.7],[133,35.5],[131,34.5],[129.8,33.2],[130,31.5]],[[140,41.5],[141.5,42.5],[143.5,42],[145.5,43.3],[144,44],[142,45.5],[141.5,43.7],[140,42.5],[140,41.5]],[[-5.7,50],[1.4,51.2],[1.7,52.7],[0,53.5],[-1.5,55.4],[-2,57],[-3.5,58.6],[-5,58.6],[-6.2,57],[-5.5,55.5],[-3,54.6],[-3,53.4],[-4.7,52.8],[-5.2,51.7],[-3,51.4],[-5.7,50]],[[-10,51.6],[-6.2,52.2],[-6,53.8],[-5.5,54.8],[-7.5,55.3],[-10,54.2],[-10,51.6]],[[-24,65.5],[-22,66.4],[-16,66.5],[-13.5,65.2],[-15,64.2],[-18,63.4],[-22.5,63.8],[-24,65.5]],[[95.3,5.6],[97.5,5.2],[100.5,2],[104,-1],[106,-3],[106,-6],[104.5,-5.8],[102,-4],[100,-1],[98.5,1.7],[95.3,5.6]],[[105.2,-6.8],[108,-6.3],[112.5,-6.8],[114.5,-7.8],[110,-8.2],[106,-7.4],[105.2,-6.8]],[[109,1.5],[110,1.7],[113,3],[116,6.9],[119,5],[118,1],[117.5,-1],[116.5,-3.5],[114.5,-4],[111,-3],[110,-1.5],[109,1.5]],[[119.5,-5.5],[120.5,-1],[121.5,1],[125,1.5],[123,0.5],[120.5,0.5],[122,-1],[121.5,-4.5],[120.5,-5.6],[119.5,-5.5]],[[131,-1],[134,-1],[138,-1.6],[141,-2.6],[145.5,-4.5],[147.5,-6.2],[150.5,-10.5],[147,-10],[144,-7.8],[141,-9],[138.5,-8.3],[137.5,-5],[133,-4],[131,-1]],[[120,18.5],[122.3,18.4],[122,16],[124,13],[121,13.8],[120,16],[120,18.5]],[[122,7],[126.5,7],[126,9.5],[124,8.5],[122,8],[122,7]],[[120.2,23],[121.9,25],[121,22],[120.2,23]],[[79.8,8],[81.8,7],[80.5,6],[79.8,8]],[[142,46],[143.5,46],[144.5,49],[143,54],[142.2,54],[142,46]],[[-85,22],[-82,23.1],[-78,22.5],[-74.2,20.2],[-77,19.9],[-80,21.6],[-84.5,21.8],[-85,22]],[[-74.4,18.4],[-72,19.9],[-68.4,18.6],[-71,18],[-74.4,18.4]],[[52,71],[56,73.5],[60,76],[68,77],[55,75.5],[52,71]],[[11,78],[17,80],[27,80],[22,77.5],[15,77],[11,78]],[[-180,-90],[-180,-84],[-160,-78],[-150,-77],[-140,-75],[-120,-73.5],[-100,-73],[-80,-73],[-68,-70],[-58,-63.5],[-62,-65],[-60,-73],[-45,-78],[-30,-78],[-20,-73],[-10,-71],[0,-70],[20,-70],[40,-69],[60,-67.5],[70,-68],[75,-70],[90,-66.5],[110,-66],[130,-66.2],[150,-68.5],[165,-70.5],[170,-72],[165,-78],[180,-84],[180,-90]]],"water":[[[28,41.2],[31,41.1],[36,41.7],[41.5,41.5],[41.7,42.5],[38,44.5],[35,45],[33,44.4],[32.5,45.5],[30.5,46.5],[29.5,45.2],[28,43.5],[28,41.2]],[[47,44.5],[49.5,46.5],[53,47],[53,45],[51,44],[53,42],[54,37.5],[50.5,37],[49,38.5],[49.5,40.5],[47.5,42.5],[47,44.5]]]};
+function pip(x,y,p){let c=false;for(let i=0,j=p.length-1;i<p.length;j=i++){const a=p[i],b=p[j];if((a[1]>y)!==(b[1]>y)&&x<(b[0]-a[0])*(y-a[1])/(b[1]-a[1])+a[0])c=!c}return c}
+const boxes=LAND.land.map(p=>{let a=1e9,b=-1e9,c=1e9,d=-1e9;for(const q of p){a=Math.min(a,q[0]);b=Math.max(b,q[0]);c=Math.min(c,q[1]);d=Math.max(d,q[1])}return [a,b,c,d]});
+function isLand(la,lo){
+  for(const w of LAND.water)if(pip(lo,la,w))return false;
+  for(let k=0;k<LAND.land.length;k++){const B=boxes[k];if(la<B[2]||la>B[3])continue;
+    for(const x of [lo,lo+360])if(x>=B[0]&&x<=B[1]&&pip(x,la,LAND.land[k]))return true}
+  return false}
+const ll2v=(la,lo)=>{la*=Math.PI/180;lo*=Math.PI/180;return [Math.cos(la)*Math.sin(lo),Math.sin(la),Math.cos(la)*Math.cos(lo)]};
+const pts=[];
+{const S=1.5;for(let la=-90+S/2;la<90;la+=S){const n=Math.max(1,Math.round(360/S*Math.cos(la*Math.PI/180)));
+  for(let i=0;i<n;i++){const lo=-180+i*360/n;pts.push(...ll2v(la,lo),isLand(la,lo)?1:0)}}
+ const RING=340;for(let i=0;i<RING;i++){const a=i/RING*Math.PI*2;pts.push(Math.cos(a),Math.sin(a),0,2)}}
+const P=new Float32Array(pts),N=P.length/4;
+
+/* ---------- состояние ---------- */
+const S={user:null,db:null,room:null,myId:null,admin:false,canWrite:true,canPing:true};
+const me={lat:0,lon:0,nick:'',city:'',approx:true};
+{const g=guessLoc();me.lat=g[0];me.lon=g[1];me.approxCity=g[2]}
+let members={},names={},config={},pings=[],joinedAt=Date.now(),page='home';
+
+/* ---------- WebGL ---------- */
+const bg=$('#bg'),ov=$('#ov'),oc=ov.getContext('2d'),stage=$('#stage');
+let W=0,H=0,DPR=1;
+const G={cx:0,cy:0,r:200},T={cx:0,cy:0,r:200};
+function target(){const wide=W>900;
+  if(page==='home')return wide?{cx:W*.66,cy:H*.5,r:Math.min(W*.6,H)*.56}:{cx:W/2,cy:H*.33,r:Math.min(W*.64,H*.32)};
+  if(wide){const L=page==='bot'?Math.min(760,W*.56):Math.min(640,W*.5);return {cx:L+(W-L)/2,cy:H*.54,r:Math.min(W-L,H)*.46}}
+  return page==='bot'?{cx:W/2,cy:H*.08,r:W*.42}:{cx:W/2,cy:H*.17,r:W*.46}}
+function size(){DPR=Math.min(devicePixelRatio||1,2);W=stage.clientWidth;H=stage.clientHeight;
+  for(const c of [bg,ov]){c.width=Math.round(W*DPR);c.height=Math.round(H*DPR)}
+  Object.assign(T,target());if(!G.init){Object.assign(G,T);G.init=1}
+  if(gl)gl.viewport(0,0,bg.width,bg.height)}
+const gl=bg.getContext('webgl',{antialias:true,alpha:false,premultipliedAlpha:false});
+let qProg,pProg,qBuf,pBuf,U={};
+function sh(type,src){const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(s));return s}
+function prog(vs,fs){const p=gl.createProgram();gl.attachShader(p,sh(gl.VERTEX_SHADER,vs));gl.attachShader(p,sh(gl.FRAGMENT_SHADER,fs));gl.linkProgram(p);return p}
+const QFS=`precision highp float;uniform vec2 uRes;uniform float uT;
+float h(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+float n(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y);}
+float fbm(vec2 p){float v=0.,a=.5;for(int i=0;i<5;i++){v+=a*n(p);p=p*2.03+vec2(1.7,9.2);a*=.5;}return v;}
+void main(){vec2 fc=gl_FragCoord.xy;vec2 uv=fc/uRes.y;float t=uT*.03;
+ vec2 q=vec2(fbm(uv*1.5+t),fbm(uv*1.5-t+3.1));float s=fbm(uv*1.2+q*1.5+vec2(t*.7,-t*.4));
+ vec3 col=mix(vec3(.016,.018,.024),vec3(.08,.085,.104),s*s*1.5);
+ col+=vec3(.055,.05,.065)*smoothstep(.6,.95,s);
+ vec2 vu=fc/uRes;col*=.7+.3*pow(16.*vu.x*vu.y*(1.-vu.x)*(1.-vu.y),.25);
+ col+=(h(fc+fract(uT*7.))-.5)*.012;gl_FragColor=vec4(col,1.);}`;
+/* бугорки: шум на сфере (живые холмы суши) + холм под каждым человеком */
+const BUMP=`float bump(vec3 p,float t,float land){
+ float b=sin(p.x*3.1+t*.35)*sin(p.y*3.7-t*.27)*sin(p.z*2.9+t*.31)+.6*sin(p.x*7.3-t*.5+p.z*4.)*sin(p.y*6.1+t*.4);
+ float hgt=land*smoothstep(.2,.95,b)*.15;
+ for(int i=0;i<12;i++){vec4 q=uPp[i];hgt+=q.w*pow(smoothstep(.975,1.,dot(p,q.xyz)),1.6)*.17;}
+ return hgt;}`;
+const PVS=`attribute vec4 a;uniform vec2 uRes;uniform vec3 uG;uniform vec2 uRot;uniform float uS;uniform vec4 uM;uniform float uT;uniform vec4 uPp[12];
+varying float vz;varying float vk;varying float vf;varying float vb;
+${BUMP}
+void main(){vec2 px;float z2;float bh=0.;
+ if(a.w>1.5){px=uG.xy+a.xy*uG.z*1.012;z2=0.;}
+ else{bh=bump(a.xyz,uT,a.w);vec3 v=a.xyz*(1.+bh);
+  float cy=cos(uRot.x),sy=sin(uRot.x),ct=cos(uRot.y),st=sin(uRot.y);
+  float x1=v.x*cy+v.z*sy,z1=-v.x*sy+v.z*cy;float y2=v.y*ct-z1*st;z2=v.y*st+z1*ct;px=uG.xy+vec2(x1,y2)*uG.z;z2/=(1.+bh);}
+ vec2 dv=px-uM.xy;float dd=length(dv);float rad=uG.z*.34;float f=exp(-(dd*dd)/(rad*rad))*uM.z;
+ if(z2<-.05)f*=.35;
+ vec2 dir=dd>.001?dv/dd:vec2(0.);
+ px+=dir*f*uG.z*(.11+.018*sin(dd*.045-uT*5.));
+ gl_Position=vec4(px/uRes*2.-1.,0.,1.);vz=z2;vk=a.w;vf=f;vb=bh;
+ float base=a.w>1.5?.62:(a.w>.5?(z2>0.?(.72+.38*z2):.58):(z2>0.?.5:.4));
+ gl_PointSize=uS*base*(1.+f*.7+bh*3.);}`;
+const PFS=`precision mediump float;varying float vz;varying float vk;varying float vf;varying float vb;
+void main(){float m=smoothstep(.5,.28,length(gl_PointCoord-.5));float al;vec3 c;
+ if(vk>1.5){al=.62;c=vec3(.92,.94,1.);}
+ else if(vk>.5){al=vz>0.?(.34+.66*pow(vz,.7)):(.07+.07*(1.+vz));c=mix(vec3(.72,.76,.84),vec3(1.),clamp(vz*1.3,0.,1.));}
+ else{al=vz>0.?(.08+.12*vz):.03;c=vec3(.7,.75,.85);}
+ al=min(1.,al+vf*.3+vb*4.*step(0.,vz));gl_FragColor=vec4(c,al*m);}`;
+let glOK=false;
+if(gl){try{
+  qProg=prog('attribute vec2 a;void main(){gl_Position=vec4(a,0.,1.);}',QFS);
+  pProg=prog(PVS,PFS);
+  qBuf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,qBuf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
+  pBuf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,pBuf);gl.bufferData(gl.ARRAY_BUFFER,P,gl.STATIC_DRAW);
+  for(const k of ['uRes','uT'])U['q'+k]=gl.getUniformLocation(qProg,k);
+  for(const k of ['uRes','uG','uRot','uS','uM','uT'])U['p'+k]=gl.getUniformLocation(pProg,k);
+  U.pPp=gl.getUniformLocation(pProg,'uPp[0]');
+  glOK=true}catch(e){console.warn(e)}}
+const sizeRO=new ResizeObserver(size);sizeRO.observe(stage);size();
+
+/* ---------- вращение и мышь ---------- */
+let rotY=-me.lon*Math.PI/180,tilt=.38,vel=0,drag=null,last=0;
+const spin=reduce?.02:.08;
+const M={x:-9999,y:-9999,tx:-9999,ty:-9999,s:0,ts:0};
+addEventListener('pointermove',e=>{M.tx=e.clientX;M.ty=e.clientY;if(M.x<-9000){M.x=M.tx;M.y=M.ty}
+  if(e.pointerType!=='mouse'&&!drag)return;M.ts=Math.hypot(M.tx-G.cx,M.ty-G.cy)<G.r*1.15?1:0},{passive:true});
+document.addEventListener('pointerleave',()=>{M.ts=0});
+addEventListener('pointerup',e=>{if(e.pointerType!=='mouse')M.ts=0});
+ov.addEventListener('pointerdown',e=>{drag={x:e.clientX,y:e.clientY};vel=0;ov.setPointerCapture(e.pointerId);
+  M.tx=e.clientX;M.ty=e.clientY;M.x=M.tx;M.y=M.ty;if(Math.hypot(M.tx-G.cx,M.ty-G.cy)<G.r*1.15)M.ts=1});
+ov.addEventListener('pointermove',e=>{if(!drag)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;drag={x:e.clientX,y:e.clientY};
+  rotY+=dx*.005;vel=dx*.3;tilt=Math.max(-1.1,Math.min(1.1,tilt+dy*.004))});
+const endDrag=()=>{drag=null};ov.addEventListener('pointerup',endDrag);ov.addEventListener('pointercancel',endDrag);
+
+function deform(x,y,z){const dx=x-M.x,dy=y-M.y,dd=Math.hypot(dx,dy),rad=G.r*.34;let f=Math.exp(-(dd*dd)/(rad*rad))*M.s;if(z<-.05)f*=.35;
+  if(dd<.001||f<.002)return [x,y];const k=f*G.r*(.11+.018*Math.sin(dd*.045-last*5))/dd;return [x+dx*k,y+dy*k]}
+function proj(v,h){const cy=Math.cos(rotY),sy=Math.sin(rotY),ct=Math.cos(tilt),st=Math.sin(tilt);
+  const x=v[0]*h,y=v[1]*h,z=v[2]*h;const x1=x*cy+z*sy,z1=-x*sy+z*cy;const y2=y*ct-z1*st,z2=y*st+z1*ct;
+  const [sx,sy2]=deform(G.cx+x1*G.r,G.cy-y2*G.r,z2/h);return {x:sx,y:sy2,z:z2/h,vis:z2>0||x1*x1+y2*y2>1}}
+
+const PP=new Float32Array(48);
+function drawGL(t,ppl){
+  gl.disable(gl.BLEND);gl.useProgram(qProg);gl.bindBuffer(gl.ARRAY_BUFFER,qBuf);
+  let loc=gl.getAttribLocation(qProg,'a');gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,2,gl.FLOAT,false,0,0);
+  gl.uniform2f(U.quRes,bg.width,bg.height);gl.uniform1f(U.quT,reduce?0:t);gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+  gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+  gl.useProgram(pProg);gl.bindBuffer(gl.ARRAY_BUFFER,pBuf);loc=gl.getAttribLocation(pProg,'a');gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,4,gl.FLOAT,false,0,0);
+  PP.fill(0);let i=0;for(const p of ppl){if(i>=12||!isFinite(p.lat))continue;const v=ll2v(p.lat,p.lon);PP.set([v[0],v[1],v[2],1],i*4);i++}
+  gl.uniform4fv(U.pPp,PP);
+  gl.uniform2f(U.puRes,bg.width,bg.height);gl.uniform3f(U.puG,G.cx*DPR,(H-G.cy)*DPR,G.r*DPR);gl.uniform2f(U.puRot,rotY,tilt);
+  gl.uniform4f(U.puM,M.x*DPR,(H-M.y)*DPR,M.s,0);gl.uniform1f(U.puT,reduce?t*.3:t);
+  gl.uniform1f(U.puS,Math.max(2,Math.min(8,G.r*.0125))*DPR);gl.drawArrays(gl.POINTS,0,N);
+}
+function draw2Dfallback(){const c=oc;c.fillStyle='#07080b';c.fillRect(0,0,W,H);c.fillStyle='#fff';
+  for(let i=0;i<N;i++){const k=P[i*4+3];if(k>1.5)continue;const q=proj([P[i*4],P[i*4+1],P[i*4+2]],1);c.globalAlpha=k>.5?(q.z>0?.3+.7*q.z:.1):(q.z>0?.12:.03);c.fillRect(q.x-1,q.y-1,2,2)}c.globalAlpha=1}
+function roundRect(c,x,y,w,h,r){c.beginPath();c.moveTo(x+r,y);c.arcTo(x+w,y,x+w,y+h,r);c.arcTo(x+w,y+h,x,y+h,r);c.arcTo(x,y+h,x,y,r);c.arcTo(x,y,x+w,y,r);c.closePath()}
+
+/* ---------- самолёты ---------- */
+const slerp=(a,b,d,t)=>{const s=Math.sin(d),k1=Math.sin((1-t)*d)/s,k2=Math.sin(t*d)/s;return [a[0]*k1+b[0]*k2,a[1]*k1+b[1]*k2,a[2]*k1+b[2]*k2]};
+function newPlane(now,stagger){let a,b,d;
+  do{a=CITIES[Math.floor(Math.random()*CITIES.length)];b=CITIES[Math.floor(Math.random()*CITIES.length)];
+    const va=ll2v(a[1],a[2]),vb=ll2v(b[1],b[2]);d=Math.acos(Math.max(-1,Math.min(1,va[0]*vb[0]+va[1]*vb[1]+va[2]*vb[2])))}while(d<.35||d>2.4);
+  const dur=d/.075;return {a:ll2v(a[1],a[2]),b:ll2v(b[1],b[2]),d,t0:now-(stagger?Math.random()*dur:0),dur}}
+let planes=[];
+const PLANE=[[7,0],[2,-1],[-1,-6.5],[-3,-6.5],[-1.6,-1.2],[-5,-1.2],[-6.6,-3.2],[-7.6,-3.2],[-6.6,0],[-7.6,3.2],[-6.6,3.2],[-5,1.2],[-1.6,1.2],[-3,6.5],[-1,6.5],[2,1]];
+const planePos=(p,u)=>{const v=slerp(p.a,p.b,p.d,u),h=1.035+Math.sin(Math.PI*u)*Math.min(.09,p.d*.06);return proj(v,h)};
+function drawPlanes(c,now){
+  if(!planes.length)for(let i=0;i<(W<600?6:9);i++)planes.push(newPlane(now,true));
+  const sc=Math.max(.7,Math.min(1.25,G.r/420));
+  planes=planes.map(p=>((now-p.t0)/p.dur>1?newPlane(now,false):p));
+  for(const p of planes){const u=(now-p.t0)/p.dur;
+    for(let k=1;k<=16;k++){const uu=u-k*.006;if(uu<0)break;const q=planePos(p,uu);c.globalAlpha=(1-k/17)*(q.vis?.5:.12);c.fillStyle='#fff';c.fillRect(q.x-1,q.y-1,2,2)}
+    const q=planePos(p,u),q2=planePos(p,Math.min(1,u+.004));const ang=Math.atan2(q2.y-q.y,q2.x-q.x);
+    const fade=Math.min(1,u*12,(1-u)*12);c.globalAlpha=fade*(q.vis?.95:.22);
+    c.save();c.translate(q.x,q.y);c.rotate(ang);c.scale(sc,sc);c.beginPath();PLANE.forEach((pt,i)=>i?c.lineTo(pt[0],pt[1]):c.moveTo(pt[0],pt[1]));c.closePath();
+    c.fillStyle='#fff';c.fill();c.restore()}
+}
+
+function frame(ts){
+  const t=ts/1000,dt=Math.min(.05,t-(last||t));last=t;
+  if(!drag){rotY+=(spin+vel)*dt;vel*=.94}
+  const k=1-Math.exp(-dt*(reduce?30:4));G.cx+=(T.cx-G.cx)*k;G.cy+=(T.cy-G.cy)*k;G.r+=(T.r-G.r)*k;
+  const km=1-Math.exp(-dt*10);M.x+=(M.tx-M.x)*km;M.y+=(M.ty-M.y)*km;M.s+=(M.ts-M.s)*(1-Math.exp(-dt*5));
+  const ppl=people();
+  if(glOK)drawGL(t,ppl);
+  const c=oc;c.setTransform(DPR,0,0,DPR,0,0);c.clearRect(0,0,W,H);if(!glOK)draw2Dfallback();
+  drawPlanes(c,t);
+  const mine=ppl.find(p=>p.me);
+  if(mine){const a=ll2v(mine.lat,mine.lon);for(const p of ppl){if(p.me||!isFinite(p.lat))continue;drawArc(a,ll2v(p.lat,p.lon),t+hash(p.id)%10)}}
+  for(const p of ppl){if(!isFinite(p.lat))continue;const q=proj(ll2v(p.lat,p.lon),1.175);if(q.z<-.02)continue;
+    const col=colorOf(p),pulse=(t*.6+(hash(p.id)%100)/100)%1,vis=Math.min(1,q.z*4+.25);
+    c.globalAlpha=(1-pulse)*.55*vis;c.strokeStyle=col;c.lineWidth=1.2;c.beginPath();c.arc(q.x,q.y,5+pulse*16,0,7);c.stroke();
+    c.globalAlpha=vis;c.fillStyle='rgba(10,12,18,.6)';c.beginPath();c.arc(q.x,q.y,p.me?7:6,0,7);c.fill();
+    c.fillStyle=col;c.beginPath();c.arc(q.x,q.y,p.me?4.2:3.6,0,7);c.fill();
+    if(q.z>.2){const label=p.me?displayName(p)+' · ты':displayName(p);c.font='600 12px Manrope,-apple-system,sans-serif';const w=c.measureText(label).width+20;
+      c.globalAlpha=Math.min(1,(q.z-.2)*4);roundRect(c,q.x+10,q.y-28,w,22,11);c.fillStyle='rgba(255,255,255,.88)';c.fill();
+      c.fillStyle='#0e1016';c.fillText(label,q.x+20,q.y-13)}}
+  const now=performance.now();pings=pings.filter(p=>now-p.t<2400);
+  for(const p of pings){const q=proj(p.v,1.17);if(q.z<0)continue;const f=(now-p.t)/2400;
+    for(let r=0;r<3;r++){const ff=f-r*.13;if(ff<0)continue;c.globalAlpha=(1-ff)*.75;c.strokeStyle=p.col;c.lineWidth=1.5;c.beginPath();c.arc(q.x,q.y,6+ff*G.r*.32,0,7);c.stroke()}}
+  c.globalAlpha=1;requestAnimationFrame(frame);
+}
+function drawArc(a,b,phase){
+  const d=Math.acos(Math.max(-1,Math.min(1,a[0]*b[0]+a[1]*b[1]+a[2]*b[2])));if(d<.02)return;const c=oc,ps=[];
+  for(let i=0;i<=48;i++){const t=i/48,h=1.17+Math.sin(Math.PI*t)*Math.min(.3,d*.2);ps.push(proj(slerp(a,b,d,t),h))}
+  c.strokeStyle='#fff';c.lineWidth=1;c.globalAlpha=.3;c.setLineDash([2,5]);c.beginPath();let on=false;
+  for(const q of ps){if(q.vis){on?c.lineTo(q.x,q.y):c.moveTo(q.x,q.y);on=true}else on=false}c.stroke();c.setLineDash([]);
+}
+requestAnimationFrame(frame);
+
+/* ---------- страницы ---------- */
+const PAGES=['home','online','bot','admin'];
+function route(){let p=(location.hash||'').slice(1);if(!PAGES.includes(p))p='home';if(p==='admin'&&!S.admin&&S.ready)p='home';page=p;
+  for(const x of PAGES)$('#p-'+x).hidden=x!==p;
+  document.querySelectorAll('.nav a').forEach(a=>{if(a.dataset.p===p)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')});
+  Object.assign(T,target());
+  if(p==='admin')renderAdmin();
+  scrollTo(0,0)}
+addEventListener('hashchange',route);
+$('#pickCityCta').addEventListener('click',()=>setTimeout(()=>$('#cityIn').focus(),60));
+
+/* ---------- люди ---------- */
+function people(){
+  const out=new Map();
+  const ps=S.room?S.room.peers():[];
+  for(const p of ps){if(p.kind!=='viewer'||p.isMe)continue;const pr=p.presence||{};const pid=typeof pr.id==='string'?pr.id:null;const id=p.by||pid||p.peer;
+    if(out.has(id))continue;out.set(id,{id,by:p.by||pid,me:false,lat:+pr.lat,lon:+pr.lon,nick:typeof pr.nick==='string'?pr.nick.slice(0,24):'',city:typeof pr.city==='string'?pr.city.slice(0,40):'',guest:!!p.guest})}
+  const myKey=S.myId||'me';out.delete(myKey);
+  return [{id:myKey,by:S.myId,me:true,lat:me.lat,lon:me.lon,nick:me.nick,city:me.city},...out.values()];
+}
+const colorOf=p=>p.me?MECOL:PAL[hash(p.id)%PAL.length];
+function displayName(p){if(p.me&&me.nick)return me.nick;const m=p.by&&members[p.by];return (m&&m.nick)||p.nick||(p.by&&names[p.by])||'Гость'}
+const nameById=id=>{if(id&&id===S.myId&&me.nick)return me.nick;const m=members[id];return (m&&m.nick)||names[id]||'Гость'};
+const pending=new Set();
+async function resolveNames(ids){
+  if(!S.user||!S.user.profiles)return;const need=[...new Set(ids)].filter(i=>i&&!(i in names)&&!pending.has(i));if(!need.length)return;
+  need.forEach(i=>pending.add(i));
+  try{const ps=await S.user.profiles(need);for(const i of need)names[i]=(ps&&ps[i]&&ps[i].name)||''}catch(e){for(const i of need)names[i]=''}
+  need.forEach(i=>pending.delete(i));renderAll();
+}
+
+/* ---------- отрисовка ---------- */
+const plural=(n,a,b,c)=>{const m=n%10,h=n%100;return m===1&&h!==11?a:m>=2&&m<=4&&(h<10||h>=20)?b:c};
+function placeOf(p){if(p.me)return me.city||(me.approxCity?'≈ '+me.approxCity:'—');const m=p.by&&members[p.by];return p.city||(m&&m.city)||'≈ рядом'}
+function renderOnline(){
+  const ppl=people(),n=ppl.length;$('#onlineN').textContent=n;
+  $('#onlineSub').textContent=`${n} ${plural(n,'человек','человека','человек')} на сайте прямо сейчас`;
+  resolveNames(ppl.map(p=>p.by));
+  $('#people').innerHTML=ppl.map(p=>`<li><span class="dot" style="background:${p.me?MEDARK:colorOf(p)}"></span><span class="who">${esc(displayName(p))}${p.me?' <span class="sm">(ты)</span>':''}</span>${p.guest?'<span class="tag">гость</span>':''}<span class="sm">${esc(placeOf(p))}</span></li>`).join('');
+  const total=Object.keys(members).length;
+  $('#meta').innerHTML=`Живой глобус: каждый огонёк — человек, который сейчас на сайте. Здесь <b>${n}</b>${total?`, всего заходили <b>${total}</b>`:''}.`;
+  $('#cityNow').innerHTML=me.city?`Ты на глобусе: <b>${esc(me.city)}</b>`:`Сейчас примерно${me.approxCity?': <b>'+esc(me.approxCity)+'</b>':''} — по часовому поясу. Выбери город, чтобы стоять точно.`;
+}
+function renderConfig(){
+  const n=(typeof config.name==='string'&&config.name.trim())||'ORBIS';
+  $('#name').textContent=n;$('#brand').textContent=n;document.title=n+' — живой глобус';
+  const no=typeof config.notice==='string'?config.notice.trim():'';$('#notice').hidden=!no;$('#notice').textContent=no;
+}
+function renderAdmin(){
+  if(page!=='admin')return;
+  $('#sOnline').textContent=people().length;$('#sMembers').textContent=Object.keys(members).length;
+  const rows=Object.entries(members).sort((a,b)=>(b[1].lastSeen||0)-(a[1].lastSeen||0));
+  resolveNames(rows.map(r=>r[0]));
+  $('#memRows').innerHTML=rows.length?rows.map(([id,m])=>`<tr><td>${esc(nameById(id))}</td><td>${esc(m.city||'—')}</td><td class="n">${Number(m.visits)||1}</td><td>${ago(m.lastSeen)}</td></tr>`).join(''):'<tr><td colspan="4" class="sm">Пока никого</td></tr>';
+}
+function renderAll(){renderOnline();renderAdmin()}
+
+/* ---------- выбор города ---------- */
+const cityIn=$('#cityIn'),cityRes=$('#cityRes');
+function showCities(){const q=cityIn.value.trim().toLowerCase();
+  const list=(q?CITIES.filter(c=>c[0].toLowerCase().includes(q)).sort((a,b)=>(b[0].toLowerCase().startsWith(q)-a[0].toLowerCase().startsWith(q))):CITIES.slice(0,6)).slice(0,6);
+  cityRes.innerHTML=list.length?list.map(c=>`<button type="button" role="option" data-c="${esc(c[0])}"><span>${esc(c[0])}</span><span class="sm">${c[1].toFixed(1)}°, ${c[2].toFixed(1)}°</span></button>`).join(''):'<div class="empty" style="padding:10px 14px">Такого города пока нет в списке</div>';
+  cityRes.hidden=false;cityIn.setAttribute('aria-expanded','true')}
+cityIn.addEventListener('input',showCities);cityIn.addEventListener('focus',showCities);
+cityIn.addEventListener('keydown',e=>{if(e.key==='Escape'){cityRes.hidden=true}else if(e.key==='Enter'){const b=cityRes.querySelector('[data-c]');if(b)b.click()}else if(e.key==='ArrowDown'){const b=cityRes.querySelector('[data-c]');if(b){e.preventDefault();b.focus()}}});
+document.addEventListener('pointerdown',e=>{if(!e.target.closest('.city')){cityRes.hidden=true;cityIn.setAttribute('aria-expanded','false')}});
+cityRes.addEventListener('click',async e=>{const b=e.target.closest('[data-c]');if(!b)return;const c=cityBy(b.dataset.c);if(!c)return;
+  const s=S.myId||'me';me.city=c[0];me.lat=c[1]+jit(s,0);me.lon=c[2]+jit(s,8);me.approx=false;
+  cityIn.value='';cityRes.hidden=true;rotY=-me.lon*Math.PI/180;
+  pings.push({v:ll2v(me.lat,me.lon),t:performance.now(),col:MECOL});
+  if(S.room)S.room.presence({lat:me.lat,lon:me.lon,city:me.city}).catch(()=>{});
+  if(S.db&&S.myId&&S.canWrite){try{await S.db.collection('members').doc(S.myId).update({city:me.city,lat:me.lat,lon:me.lon})}catch(err){}}
+  toast('Ты теперь на глобусе: '+me.city);renderAll()});
+
+/* ---------- действия ---------- */
+function readOnly(){S.canWrite=false;$('#saveNick').disabled=true}
+let nickBusy=false;
+$('#saveNick').onclick=async()=>{
+  const v=$('#nick').value.trim().slice(0,24);if(nickBusy||v===me.nick)return;nickBusy=true;me.nick=v;
+  if(S.room)S.room.presence({nick:v}).catch(()=>{});
+  if(S.db&&S.myId&&S.canWrite){try{await S.db.collection('members').doc(S.myId).update({nick:v});toast('Ник сохранён')}catch(e){if(e&&e.code==='invalid_argument')readOnly();else toast('Не удалось сохранить ник')}}
+  nickBusy=false;renderAll();
+};
+$('#nick').addEventListener('keydown',e=>{if(e.key==='Enter')$('#saveNick').click()});
+$('#pingBtn').onclick=async()=>{
+  pings.push({v:ll2v(me.lat,me.lon),t:performance.now(),col:MECOL});
+  if(!S.room||!S.canPing)return;
+  try{await S.room.emit('ping',{lat:me.lat,lon:me.lon})}catch(e){if(e&&e.code==='not_permitted'){S.canPing=false;$('#pingBtn').disabled=true;toast('Сигналы доступны с доступом «Участник»')}}
+};
+$('#cfgSave').onclick=async()=>{const name=$('#cfgName').value.trim().slice(0,24)||'ORBIS',notice=$('#cfgNotice').value.trim().slice(0,140);
+  $('#cfgSave').disabled=true;try{await S.db.doc('site/config').set({name,notice,updated:Date.now()});$('#cfgMsg').textContent='Сохранено — все уже видят'}catch(e){$('#cfgMsg').textContent='Не удалось сохранить'}$('#cfgSave').disabled=false};
+
+route();renderAll();
+/* ORBI LITE — собственный лёгкий «мозг» бота. Без нейросетей:
+   намерение по правилам → поиск в интернете → чистка текста → разбиение на предложения →
+   стемминг + TF-IDF → ранжирование → ключевые слова → сборка ответа (тест, текст, определение, кратко). */
+const Brain=(()=>{
+const STOP=new Set('и в во не что он на я с со как а то все она так его но да ты к у же вы за бы по только ее её мне было вот от меня еще ещё нет о из ему теперь когда даже ну вдруг ли если уже или ни быть был него до вас нибудь опять уж вам ведь там потом себя ничего ей может они тут где есть надо ней для мы тебя их чем была сам чтоб без будто чего раз тоже себе под будет ж тогда кто этот того потому этого какой совсем ним здесь этом один почти мой тем чтобы нее сейчас были куда зачем всех никогда можно при наконец два об другой хоть после над больше тот через эти нас про всего них какая много разве три эту моя впрочем хорошо свою этой перед иногда лучше чуть том нельзя такой им более всегда конечно всю между это эта также является являются который которая которое которые которых которым свой своей своих так же поэтому однако очень либо пока именно особенно например кроме хочу хотел хотела узнать знать интересно интересует расскажи скажи найди можешь нужно подскажи the a an of and or to in on for is are was were be by with as at from that this it its into which also can'.split(' '));
+const ENDS=['иями','ями','ами','иях','ого','его','ому','ему','ыми','ими','ость','ение','ания','ения','ах','ях','ов','ев','ей','ий','ый','ой','ая','яя','ое','ее','ые','ие','ых','их','ую','юю','ом','ем','ам','ям','ть','ти','ет','ит','ут','ют','ат','ят','ла','ло','ли','ся','сь','а','я','о','е','ы','и','у','ю','ь','й'];
+const norm=s=>s.toLowerCase().replace(/ё/g,'е');
+const WB='(?:(?<=[а-яёa-z0-9])(?![а-яёa-z0-9])|(?<![а-яёa-z0-9])(?=[а-яёa-z0-9]))';
+const R=(src,fl)=>new RegExp(src.source.replace(/\\b/g,WB).replace(/\\w/g,'[а-яёa-z0-9_]'),fl===undefined?src.flags:fl);
+const ADJ=['ыми','ими','ого','его','ому','ему','ый','ий','ой','ая','яя','ое','ее','ые','ие','ых','их','ую','юю'],VERB=['ться','тся','ать','ять','ить','еть','ет','ит','ут','ют','ат','ят','ла','ли','ло','ал','ил','ел'];
+const pos=w=>{w=norm(w);if(!/[а-я]/.test(w))return 'x';if(ADJ.some(e=>w.endsWith(e)))return 'adj';if(VERB.some(e=>w.endsWith(e)))return 'verb';return 'noun'};
+function stem(w){w=norm(w);if(/^[a-z]+$/.test(w)){return w.replace(/(ing|ed|es|s)$/,'')}
+  if(w.length<=4)return w;for(const e of ENDS){if(w.endsWith(e)&&w.length-e.length>=4)return w.slice(0,-e.length)}return w}
+const words=s=>s.match(/[A-Za-zА-Яа-яЁё0-9][A-Za-zА-Яа-яЁё0-9\-]*/g)||[];
+const cyr=s=>(s.match(/[А-Яа-яЁё]/g)||[]).length/Math.max(1,(s.match(/[A-Za-zА-Яа-яЁё]/g)||[]).length);
+const JUNK=/(http|www\.|©|фото:|читайте|загрузка|начать бесплатно|подпис|реклам|cookie|скачать|войти|регистрац|репетитор|нажмите|кликните|источник:|\.png|\.jpg|shutterstock|public domain|оглавление|содержание)/i;
+const PRON=R(/^(это|он|она|оно|они|такое|такой|эти|этот|затем|также|поэтому|кроме того|при этом|здесь|там|её|ее|его|их)\b/i);
+
+/* ---------- намерение и тема ---------- */
+function parse(text,prev){
+  let t=' '+norm(text).replace(/ето/g,'это').replace(/[?!.,]+/g,' ')+' ';
+  const has=re=>R(re,'').test(t);
+  let intent='summary';
+  if(has(/\b(привет|здравств|хай|hello|hi)\b/)&&t.trim().split(/\s+/).length<=3)intent='hello';
+  else if(has(/\b(кто ты|что ты умеешь|что умеешь|помощь|help)\b/))intent='help';
+  else if(has(/\b(спасибо|благодар|thanks)\b/)&&t.trim().split(/\s+/).length<=4)intent='thanks';
+  else if(has(/\b(тест|тесты|викторин|вопрос|quiz|test|экзамен)/))intent='quiz';
+  else if(has(/\b(текст|доклад|сочинени|реферат|эссе|статью|статья|рассказ|расскажи подробно)/))intent='essay';
+  else if(has(/\b(что такое|кто такой|кто такая|что значит|определени|what is)\b/))intent='define';
+  else if(has(/\b(факт)/))intent='facts';
+  const more=has(/^\s*(ещ[её]|давай ещ[её]|more|дальше)\b/);
+  const nm=t.match(R(/\b(\d{1,2})\s*(вопрос|задани|пункт|факт)/,''));const count=nm?Math.max(3,Math.min(15,+nm[1])):(intent==='facts'?6:5);
+  const rp=(str,re)=>str.replace(R(re,'g'),' ');
+  let topic=t;
+  for(const re of [/\b(пожалуйста|плиз|мне|нам|быстро|можешь|можно|ну|давай|ещ[её]|бот|орби)\b/,/\b(сделай|сделать|напиши|написать|составь|составить|создай|придумай|дай|покажи|расскажи|объясни|найди|подбери|сгенерируй)\b/,/\b(тесты?|тестик|викторин\w*|вопрос\w*|текст\w*|доклад\w*|сочинени\w*|реферат\w*|эссе|стать\w+|конспект\w*|кратко|коротко|подробно|факт\w*|интересн\w*|задани\w*|пункт\w*)\b/,/\b(что такое|кто такой|кто такая|что значит|определени\w*|what is)\b/,/\b\d{1,2}\b/,/\b(на тему|по теме|по|про|об|о|на|тему|теме)\b/])topic=rp(topic,re);
+  topic=topic.replace(/[а-яё]+\w*/g,m=>m).replace(/\s+/g,' ').trim();
+  const ref=R(/\b(этому|этой|этим|этого|нему|ней|него|тому|той)\b/,'');
+  if(ref.test(topic)){topic=topic.replace(R(/\b(этому|этой|этим|этого|нему|ней|него|тому|той)\b/,'g'),' ').trim()}
+  if(!topic||/^(это|еще|ещё)$/.test(topic)||(more&&topic.split(' ').length<2&&!topic))topic=prev||'';
+  if(more&&/^(еще|ещё|давай|дальше|more)?$/.test(topic))topic=prev||'';
+  /* разговор и калькулятор — раньше всего остального */
+  const raw=norm(text).trim();
+  const chat=[[/как (у тебя )?дела|как ты\??$|как поживаешь/,'howareyou'],[/кто тебя (создал|сделал|придумал|написал)|кто твой (создатель|автор)|кто тебя разработал/,'creator'],
+    [/(расскажи|скажи|давай) (шутку|анекдот)|пошути|рассмеши/,'joke'],[/который час|сколько (сейчас )?времени|время сейчас/,'time'],[/какое (сегодня )?число|какой (сегодня )?день|какая (сегодня )?дата|какой сегодня год/,'date'],
+    [/^(ты кто|кто ты)\??$/,'help']];
+  for(const [re,k] of chat)if(re.test(raw))return {intent:k==='help'?'help':'chat',chat:k,topic:prev||'',count,more:false};
+  const ex=raw.replace(/^(сколько будет|посчитай|вычисли|реши|чему равно|сколько)\s*/,'').replace(/\?$/,'').replace(/=$/,'');
+  if(/\d/.test(ex)&&/^[\d\s+\-*/×÷x:^().,%]*(\s*(плюс|минус|умножить на|умножь на|разделить на|раздели на|в степени)\s*[\d\s+\-*/×÷x:^().,%]*)*$/.test(ex)&&/[+\-*/×÷x:^%]|плюс|минус|умнож|раздел|степен/.test(ex)){const v=calc(ex);if(v!==null)return {intent:'calc',expr:ex,value:v,topic:prev||'',count,more:false}}
+  /* свободный вопрос */
+  let qtype=null;
+  if(intent==='summary'&&!more){
+    const m=t.match(R(/^\s*(а\s+|и\s+|скажи\s+|подскажи\s+|скажите\s+|объясни\s+)?(кто|что|когда|где|куда|откуда|почему|зачем|как|сколько|какой|какая|какое|какие|каков\w*|чей|чья|чь[её]|правда ли|ли|who|what|when|where|why|how|which)\b/,''));
+    const isQ=/\?/.test(text)||!!m||R(/\b(ли)\b/,'').test(t);
+    if(isQ||words(text).length>=6){intent='answer';const w=m?m[2]:'';
+      qtype={кто:'who',who:'who',когда:'when',when:'when',где:'where',куда:'where',откуда:'where',where:'where',почему:'why',зачем:'why',why:'why',как:'how',how:'how',сколько:'num'}[w]||(/^(какой|какая|какое|какие|каков|which|what|что)/.test(w)?'what':'any');
+      let q=text.replace(/[«»"]/g,'').replace(R(/\b(пожалуйста|бот|орби|скажи|подскажи|скажите)\b/i,'gi'),' ').replace(/\s+/g,' ').trim();
+      const content=words(norm(q)).filter(x=>!STOP.has(x)&&!/^(кто|что|когда|где|куда|откуда|почему|зачем|как|сколько|какой|какая|какое|какие|каков|чей|ли|правда|ли|а|и)$/.test(x));
+      const pron=R(/\b(он|она|оно|они|его|её|ее|их|ему|ей|им|него|неё|нее|нём|нем|ней|этот|эта|это|эти)\b/,'').test(t);
+      let tp=content.join(' ');
+      if(prev&&pron&&content.length<=3){q=q+' '+prev;tp=(prev+' '+tp).trim()}
+      return {intent:'answer',qtype,query:q.slice(0,160),topic:tp||prev||'',count,more:false};
+    }
+  }
+  return {intent,topic,count,more:more&&!!prev};
+}
+
+/* ---------- текст из интернета → предложения ---------- */
+function clean(s){return s.replace(/\[([^\]]*)\]\([^)]*\)/g,'$1').replace(/\\\(|\\\)|\\\[|\\\]/g,'').replace(/\*\*|__|`/g,'').replace(/^[#>\s*\-•➢\d.)]+/gm,'').replace(/\s+([,.;:!?])/g,'$1').replace(/[ \t]+/g,' ')}
+function sentences(results,lang){
+  const out=[];
+  results.forEach((r,ri)=>{const host=(r.url||'').replace(/^https?:\/\//,'').split('/')[0].replace(/^www\./,'');
+    for(const ex of r.excerpts||[]){for(const line of clean(ex).split(/\n+/)){
+      for(let s of line.split(/(?<![\s(][а-яёa-z]{1,3}\.)(?<![\s(][А-ЯЁA-Z]\.)(?<=[.!?…])\s+(?=[А-ЯЁA-Z0-9«"“])/)){
+        s=s.trim().replace(/\s+/g,' ');if(!/[.!?…]$/.test(s))s=s.replace(/[;:,]$/,'')+'.';
+        const w=words(s);
+        if(s.length<40||s.length>290||w.length<6||JUNK.test(s)||/:\.$/.test(s)||/^[a-zа-яё]/.test(s))continue;
+        if(lang==='ru'&&cyr(s)<.6)continue;
+        out.push({text:s,src:ri,host,url:r.url,title:r.title||host,w,st:w.map(stem)})}}}});
+  const keep=[];for(const s of out){const A=new Set(s.st);if(keep.some(k=>{const B=new Set(k.st);let i=0;for(const x of A)if(B.has(x))i++;return i/(A.size+B.size-i)>.55}))continue;keep.push(s)}
+  return keep;
+}
+
+/* ---------- TF-IDF, ранжирование, ключевые слова ---------- */
+const DEFRE=R(/\s[—–-]\s(это\s)?|\bявляется\b|\bназывают\b|\bэто процесс\b|\bis the\b|\bis a\b/i);
+function analyze(results,topic){
+  const lang=/[а-яё]/i.test(topic)?'ru':'en';
+  let S=sentences(results,lang);if(lang==='ru'&&S.length<6)S=sentences(results,'any');
+  const N=S.length||1,df={},gf={};
+  for(const s of S){for(const x of new Set(s.st))df[x]=(df[x]||0)+1;for(const x of s.st)gf[x]=(gf[x]||0)+1}
+  const idf=x=>Math.log(N/(df[x]||1))+1;
+  const q=words(topic).filter(w=>!STOP.has(norm(w))).map(stem);const qs=new Set(q);
+  for(const s of S){let sc=0,cen=0;const seen=new Set();
+    s.st.forEach((x,i)=>{if(STOP.has(norm(s.w[i]))||x.length<3)return;if(qs.has(x)&&!seen.has(x)){sc+=2.5*idf(x);seen.add(x)}cen+=Math.min(gf[x],6)*.25});
+    sc+=cen/Math.sqrt(s.w.length);
+    const head=norm(s.text.slice(0,60));
+    if(DEFRE.test(s.text)&&q.some(x=>head.includes(x)))sc+=4;
+    if(PRON.test(s.text))sc-=1.5;
+    s.score=sc}
+  const kw={},srcs={};
+  for(const s of S){s.w.forEach((w,i)=>{const n=norm(w),x=s.st[i];if(STOP.has(n)||qs.has(x))return;
+    const acr=/^[A-ZА-ЯЁ0-9+\-]{2,8}$/.test(w)&&/[A-ZА-ЯЁ]/.test(w),num=/^\d{3,4}$/.test(w);
+    if(!acr&&!num&&(w.length<5||/\d/.test(w)))return;if(i===0&&!acr&&!num&&/^[А-ЯЁA-Z]/.test(w)&&!/^[А-ЯЁA-Z][а-яёa-z]+$/.test(w))return;
+    const k=kw[x]||(kw[x]={stem:x,forms:{},n:0,kind:acr?'acr':num?'num':'word'});k.n++;k.forms[w]=(k.forms[w]||0)+1;(srcs[x]||(srcs[x]=new Set)).add(s.src)})}
+  const keys=Object.values(kw).map(k=>({...k,form:Object.entries(k.forms).sort((a,b)=>b[1]-a[1])[0][0],score:k.n*Math.log(2+srcs[k.stem].size)*(k.kind!=='word'?1.4:1)*(k.stem.length>6?1.15:1)}))
+    .filter(k=>k.n>=1).sort((a,b)=>b.score-a.score);
+  const title=words(topic).map(w=>{const x=stem(w);const f={};for(const s of S)s.st.forEach((y,i)=>{if(y===x)f[s.w[i]]=(f[s.w[i]]||0)+1});const b=Object.entries(f).sort((a,c)=>a[0].length-c[0].length||c[1]-a[1])[0];return b?b[0].toLowerCase():w}).join(' ');
+  return {S,keys,lang,q:qs,title};
+}
+/* выбор лучших предложений с разнообразием (MMR) */
+function pick(S,k,used){const res=[];const pool=S.filter(s=>!used||!used.has(s.text)).slice().sort((a,b)=>b.score-a.score);
+  while(res.length<k&&pool.length){let bi=0,bv=-1e9;pool.forEach((s,i)=>{const sim=Math.max(0,...res.map(r=>{const A=new Set(s.st),B=new Set(r.st);let x=0;for(const t of A)if(B.has(t))x++;return x/(A.size+B.size-x)}));
+    const v=s.score-6*sim-(res.some(r=>r.src===s.src)?.6:0);if(v>bv){bv=v;bi=i}});res.push(pool.splice(bi,1)[0])}return res}
+
+/* ---------- генераторы ---------- */
+const shuffle=a=>{for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
+const cap=s=>s.charAt(0).toUpperCase()+s.slice(1);
+function distractors(key,keys,sent){const end=key.form.slice(-2).toLowerCase(),inS=new Set(sent.st);
+  if(key.kind==='num'){const n=+key.form,o=new Set();const st=[-37,-12,-5,5,11,26,48];shuffle(st);for(const d of st){if(o.size>=3)break;const v=n+d;if(v>0&&v!==n)o.add(String(v))}return [...o]}
+  const p=pos(key.form);
+  const cands=keys.filter(k=>k.stem!==key.stem&&!inS.has(k.stem)&&k.kind===key.kind&&(key.kind!=='word'||pos(k.form)===p)&&!k.form.toLowerCase().startsWith(key.form.toLowerCase().slice(0,4)));
+  const same=cands.filter(k=>key.kind!=='word'||k.form.slice(-2).toLowerCase()===end);
+  const near=cands.filter(k=>key.kind!=='word'||k.form.slice(-1).toLowerCase()===end.slice(-1));
+  const pool=[...same.slice(0,8),...near.slice(0,8),...cands.slice(0,10)];const out=[];
+  for(const k of shuffle(pool.slice(0,10)).concat(pool)){const f=key.kind==='word'&&/^[а-яёa-z]/.test(key.form)?k.form.toLowerCase():k.form;if(!out.includes(f)&&f.toLowerCase()!==key.form.toLowerCase())out.push(f);if(out.length>=3)break}
+  return out.length>=3?out:null}
+function quiz(A,count,used){
+  const qs=[];const cand=pick(A.S,Math.min(A.S.length,count*4),used);
+  const keyBy=Object.fromEntries(A.keys.map(k=>[k.stem,k]));
+  for(const s of cand){if(qs.length>=count)break;
+    const opts=[];s.w.forEach((w,i)=>{const k=keyBy[s.st[i]];if(k&&i>0&&s.text.split(w).length===2&&(k.kind!=='word'||pos(w)==='noun'))opts.push({k,w})});
+    opts.sort((a,b)=>b.k.score-a.k.score);let made=false;
+    for(const {k,w} of opts.slice(0,3)){const key={...k,form:w};const d=distractors(key,A.keys,s);if(!d)continue;
+      const tf=qs.length%3===2;
+      if(tf){const fake=Math.random()<.5;const text=fake?s.text.replace(w,d[0]):s.text;
+        qs.push({type:'tf',q:'Верно или нет: '+text,options:['Верно','Неверно'],answer:fake?1:0,explain:s.text,host:s.host,url:s.url})}
+      else{const options=shuffle([w,...d]);qs.push({type:'mc',q:s.text.replace(w,'_____'),options,answer:options.indexOf(w),explain:s.text,host:s.host,url:s.url})}
+      used&&used.add(s.text);made=true;break}
+  }
+  return qs}
+const LINK=['Кроме того, ','Также ','При этом ','Важно, что ','Интересно, что '];
+function essay(A,topic,used){topic=A.title||topic;const top=pick(A.S,8,used);if(!top.length)return null;
+  const def=top.slice().sort((a,b)=>b.score-a.score)[0];const rest=top.filter(s=>s!==def).sort((a,b)=>a.src-b.src);
+  const join=(arr,off)=>arr.map((s,i)=>{const L=LINK[(i+off)%LINK.length],fw=norm(s.w[0]||''),lw=norm(L).replace(',','').split(' ');
+    return i===0||PRON.test(s.text)||/^[A-ZА-ЯЁ]{2}/.test(s.text)||lw.includes(fw)?s.text:L+s.text.charAt(0).toLowerCase()+s.text.slice(1)}).join(' ');
+  const paras=[def.text+(rest[0]?' '+rest[0].text:''),join(rest.slice(1,4),0),join(rest.slice(4,7),2)].filter(p=>p.trim());
+  top.forEach(s=>used&&used.add(s.text));
+  return {title:cap(topic),paras,used:top}}
+function define(A){const s=A.S.slice().sort((a,b)=>b.score-a.score);return s.slice(0,3)}
+function keywords(A,n){return A.keys.filter(k=>k.kind!=='num').slice(0,n).map(k=>k.form)}
+function sources(results,n){const seen=new Set(),out=[];for(const r of results){const h=(r.url||'').replace(/^https?:\/\//,'').split('/')[0].replace(/^www\./,'');if(!h||seen.has(h))continue;seen.add(h);out.push({host:h,url:r.url,title:r.title||h});if(out.length>=n)break}return out}
+/* ---------- калькулятор (свой разбор, без eval) ---------- */
+function calc(src){let s=src.replace(/умножить на|умножь на/g,'*').replace(/разделить на|раздели на/g,'/').replace(/плюс/g,'+').replace(/минус/g,'-').replace(/в степени/g,'^').replace(/[×x]/g,'*').replace(/[÷:]/g,'/').replace(/,/g,'.').replace(/\s+/g,'');
+  let i=0;const peek=()=>s[i],eat=c=>s[i]===c?(i++,true):false;
+  function num(){const m=s.slice(i).match(/^\d+(\.\d+)?/);if(!m)throw 0;i+=m[0].length;let v=+m[0];if(eat('%'))v/=100;return v}
+  function un(){if(eat('-'))return -un();if(eat('+'))return un();if(eat('(')){const v=ex();if(!eat(')'))throw 0;return v}return num()}
+  function pw(){const b=un();return eat('^')?Math.pow(b,pw()):b}
+  function te(){let v=pw();for(;;){if(eat('*'))v*=pw();else if(eat('/')){const d=pw();if(d===0)throw 0;v/=d}else return v}}
+  function ex(){let v=te();for(;;){if(eat('+'))v+=te();else if(eat('-'))v-=te();else return v}}
+  try{const v=ex();if(i!==s.length||!isFinite(v))return null;return Math.round(v*1e10)/1e10}catch(e){return null}}
+
+/* ---------- ответ на свободный вопрос ---------- */
+const MONTH='(январ|феврал|март|апрел|ма[йя]|июн|июл|август|сентябр|октябр|ноябр|декабр)[а-я]*';
+const QT={
+  when:[new RegExp('(\\d{1,2}\\s+'+MONTH+'\\s+\\d{3,4}|'+MONTH+'\\s+\\d{3,4}|\\b\\d{3,4}\\s*(г\\.|год[а-я]*)|(?<!\\d)(1[0-9]{3}|20[0-9]{2})(?!\\d)|\\b[IVXLC]+\\s+век[а-я]*)','i'),4],
+  num:[/(\d[\d\s.,]*\d|\d)\s*(%|процент\w*|тыс\.?|тысяч\w*|млн|миллион\w*|млрд|миллиард\w*|км|м\b|кг|т\b|лет|год\w*|раз\w*|человек|штук|градус\w*|°C|метр\w*|рубл\w*|доллар\w*)?/i,3],
+  who:[/(?<![.!?]\s)(?<!^)[А-ЯЁA-Z][а-яёa-z]+\s+[А-ЯЁA-Z][а-яёa-z]+/,2.5],
+  where:[/\s(в|на|из|около|возле)\s+[А-ЯЁA-Z][а-яёa-z]+/,2.5],
+  why:[/(потому что|так как|из-за|благодаря|поскольку|причин|вследствие|because|due to)/i,4],
+  how:[/(сначала|затем|после этого|нужно|необходимо|можно|следует|с помощью|путём|путем|шаг|способ)/i,2],
+  what:[DEFRE,3],any:[DEFRE,1]};
+function answer(A,qtype){const rule=QT[qtype]||QT.any;const qs=[...A.q];
+  const sc=A.S.map(s=>{const st=new Set(s.st);const cov=qs.length?qs.filter(x=>st.has(x)).length/qs.length:0;
+    return {s,v:s.score+cov*5+(rule[0].test(s.text)?rule[1]:0)-(s.text.length>230?1:0)}}).sort((a,b)=>b.v-a.v);
+  if(!sc.length)return null;const best=sc[0].s;
+  const support=[];for(const x of sc.slice(1)){if(support.length>=2)break;const A2=new Set(x.s.st),B2=new Set(best.st);let k=0;for(const t of A2)if(B2.has(t))k++;if(k/(A2.size+B2.size-k)<.4&&x.v>0)support.push(x.s)}
+  let short='';const m=best.text.match(rule[0]);
+  if(m&&(qtype==='when'||qtype==='num'||qtype==='who'||qtype==='where')){short=m[0].trim().replace(/^(в|на|из|около|возле)\s+/i,qtype==='where'?'$&':'');
+    if(qtype==='who'&&qs.some(x=>norm(short).includes(x)))short=''}
+  return {best,support,short}}
+function keyStems(text){return [...new Set(words(text).filter(w=>!STOP.has(norm(w))&&!/^(кто|что|когда|где|куда|откуда|почему|зачем|как|сколько|какой|какая|какое|какие|ли|а|и)$/.test(norm(w))).map(stem))]}
+return {parse,analyze,pick,quiz,essay,define,keywords,sources,stem,calc,answer,keyStems};
+})();
+if(typeof module!=='undefined')module.exports=Brain;
+
+/* ORBI MIND — разговорный слой мозга: опечатки, сленг, диалог, калькулятор, команды обучения. Без нейросетей. */
+const Mind=(()=>{
+const SLANG={че:'что',чё:'что',чо:'что',шо:'что',що:'что',чтo:'что',щас:'сейчас',щя:'сейчас',ваще:'вообще',вабше:'вообще',вобще:'вообще',спс:'спасибо',пасиб:'спасибо',пасиба:'спасибо',спасиб:'спасибо',сенкс:'спасибо',спасибки:'спасибо',прив:'привет',приветик:'привет',хай:'привет',здарова:'привет',здорова:'привет',хелоу:'привет',хеллоу:'привет',ку:'привет',салам:'привет',норм:'нормально',нормас:'нормально',ок:'ок',окей:'ок',оки:'ок',сколко:'сколько',скока:'сколько',сколька:'сколько',скольк:'сколько',ето:'это',етот:'этот',ета:'эта',етом:'этом',етому:'этому',кагдела:'как дела',какдела:'как дела',каг:'как',кок:'как',тя:'тебя',тебе:'тебе',те:'тебе',мя:'меня',пж:'пожалуйста',плз:'пожалуйста',плиз:'пожалуйста',пожалуйсто:'пожалуйста',дила:'дела',делишки:'дела',зовут:'зовут',тупой:'тупой',тупая:'тупой',глупый:'глупый',ии:'ии',нейронка:'нейросеть'};
+const base=t=>String(t).toLowerCase().replace(/ё/g,'е').replace(/[^a-zа-я0-9+\-*/×÷:^().,%=\s]/g,' ').replace(/([а-яa-z])\1{2,}/g,'$1').replace(/\s+/g,' ').trim();
+function lev(a,b){const m=a.length,n=b.length;if(Math.abs(m-n)>2)return 9;const d=Array.from({length:m+1},(_,i)=>[i]);for(let j=1;j<=n;j++)d[0][j]=j;
+  for(let i=1;i<=m;i++)for(let j=1;j<=n;j++){d[i][j]=Math.min(d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+(a[i-1]===b[j-1]?0:1));if(i>1&&j>1&&a[i-1]===b[j-2]&&a[i-2]===b[j-1])d[i][j]=Math.min(d[i][j],d[i-2][j-2]+1)}return d[m][n]}
+
+/* ---------- база разговора ---------- */
+const I=[
+ ['hello',['привет','здравствуй','здравствуйте','добрый день','доброе утро','добрый вечер','приветствую','hello','hi','hey'],['Привет{, name}! Спрашивай что угодно — найду и отвечу.','Привет! Рад тебя видеть. О чём поговорим?','Здравствуй{, name}! Я на связи. Чем помочь?']],
+ ['howareyou',['как дела','как ты','как поживаешь','как жизнь','как сам','как настроение','что как','как твои дела','как у тебя дела','how are you'],['Отлично! Я уже знаю {known} ответов, так что настроение рабочее. А у тебя как?','Хорошо, спасибо! Глобус крутится, самолёты летают. А у тебя как дела?','Всё супер — учусь на каждом вопросе. Как твои дела?']],
+ ['fine',['хорошо','нормально','отлично','тоже хорошо','у меня хорошо','все хорошо','супер','неплохо','пойдет','норм','все норм','хорошо спасибо'],['Здорово! Чем займёмся — вопрос, тест или интересный факт?','Рад слышать! Спроси что-нибудь — проверим, что я знаю.']],
+ ['bad',['плохо','так себе','не очень','грустно','мне грустно','мне плохо','устал','я устал','мне скучно','скучно','чем заняться','не знаю что делать'],['Сочувствую. Хочешь, расскажу интересный факт или сделаю тест, чтобы отвлечься?','Бывает. Давай развлеку: скажи «расскажи анекдот» или «удиви меня».']],
+ ['andyou',['а у тебя','а ты','а как у тебя','у тебя как','а твои дела'],['У меня отлично — я не устаю! Каждый вопрос делает меня немного умнее.','У меня всё хорошо: сегодня я узнал много нового от людей на сайте.']],
+ ['doing',['что делаешь','чем занимаешься','что ты делаешь','чем занят'],['Слежу за глобусом и жду твоих вопросов. А ещё запоминаю всё, что узнаю.','Учусь! Каждый ответ сохраняю в общую память, чтобы в следующий раз знать сразу.']],
+ ['name',['как тебя зовут','как твое имя','твое имя','кто ты','ты кто','кто ты такой','представься','what is your name','who are you'],['Я Орби — бот сайта {site}. Мой мозг — свой алгоритм: ищу в интернете, запоминаю и учусь у всех, кто со мной говорит.']],
+ ['age',['сколько тебе лет','твой возраст','ты старый','ты взрослый'],['Мне всего несколько дней, но я быстро учусь: уже знаю {known} ответов.']],
+ ['creator',['кто тебя создал','кто тебя сделал','кто твой создатель','кто тебя придумал','кто тебя написал','кто тебя разработал','кто твой автор'],['Меня создали для сайта {site}. Мозг у меня свой — без чужих нейросетей.']],
+ ['praise',['ты умный','ты молодец','круто','класс','ты крутой','молодец','ты лучший','супер бот','классный бот','умница','красава'],['Спасибо! Это благодаря людям, которые со мной общаются — я учусь у каждого.','Приятно! Если я где-то ошибусь, нажми «Исправить» — я запомню.']],
+ ['insult',['ты тупой','ты глупый','тупой бот','ты дурак','глупый бот','ты не умный','ты ничего не знаешь','ты тупишь','ты плохой бот'],['Я ещё учусь! Если ответил не так — нажми «Исправить» под ответом и научи меня. Это запомнится для всех.','Справедливо, я пока молодой. Напиши «запомни, что …» — и я стану умнее.']],
+ ['thanks',['спасибо','благодарю','спасибо большое','thanks','thank you','спасибо бот'],['Пожалуйста! Спрашивай ещё.','Всегда рад помочь!','Обращайся{, name}!']],
+ ['bye',['пока','до свидания','увидимся','спокойной ночи','бай','bye','до встречи'],['Пока! Возвращайся — я к тому времени стану умнее.','До встречи! Глобус будет ждать.']],
+ ['love',['я тебя люблю','люблю тебя','ты мне нравишься'],['Спасибо, приятно! Я бот, но всегда рад помочь тебе с вопросами.']],
+ ['isbot',['ты бот','ты робот','ты человек','ты живой','ты ии','ты нейросеть','ты искусственный интеллект','ты chatgpt','ты настоящий'],['Я бот Орби. Не нейросеть, а свой алгоритм: ищу, читаю сайты, запоминаю и учусь на ответах людей.']],
+ ['help',['что ты умеешь','помощь','что умеешь','help','что можешь','команды','как тобой пользоваться'],['HELP']],
+ ['ok',['понятно','ясно','ок','ладно','понял','поняла','хорошо понял','угу','ага'],['Отлично! Если появится вопрос — пиши.','Договорились. Я тут.']],
+ ['joke',['расскажи шутку','расскажи анекдот','пошути','анекдот','шутка','рассмеши','еще шутку','ещё анекдот','еще анекдот','смешное'],['JOKE']],
+ ['fact',['расскажи факт','интересный факт','удиви меня','расскажи что нибудь интересное','факт','еще факт'],['FACT']],
+ ['time',['который час','сколько времени','сколько сейчас времени','время сейчас','сколько время'],['TIME']],
+ ['date',['какое сегодня число','какое число','какой сегодня день','какая сегодня дата','какой день недели','какой сегодня год','какое сегодня'],['DATE']],
+ ['yes',['да','конечно','давай','хочу','ага давай'],['YES']],
+ ['no',['нет','не надо','не хочу','неа'],['Хорошо! Если что — я рядом.']],
+];
+const JOKES=['Программист ставит на тумбочку два стакана: с водой — если захочет пить, и пустой — если не захочет.','— Глобус, ты почему крутишься? — Ищу, где сегодня нет понедельника.','Самолёт на моём глобусе летит уже третий круг. Говорит, ищет, где припарковаться.','Учитель: «Назови пять животных Африки». Ученик: «Два льва и три жирафа».','— Алло, это служба поддержки? — Да. — Поддержите меня, пожалуйста, у меня понедельник.','Кот смотрит на миску так, будто я ему должен денег. Хотя он сам всё съел.','Мой Wi-Fi так плохо работает, что даже соседи перестали к нему подключаться.','— Почему компьютер не хочет спать? — Он боится, что его выключат навсегда.'];
+const FACTS=['Свет от Солнца долетает до Земли примерно за 8 минут.','У осьминога три сердца и голубая кровь.','Мёд почти не портится: съедобный мёд находили в древнеегипетских гробницах.','Эверест — самая высокая гора над уровнем моря, около 8849 метров.','Венера вращается в обратную сторону по сравнению с большинством планет Солнечной системы.','С точки зрения ботаники банан — это ягода, а клубника — нет.','Крымский мост — самый длинный мост в Европе: около 19 километров.','Человеческий мозг потребляет примерно пятую часть всей энергии тела.'];
+const VOCAB=new Set();
+const prep=s=>base(s).split(' ').filter(Boolean);
+I.forEach(x=>x[1].forEach(p=>prep(p).forEach(w=>VOCAB.add(w))));
+'сколько будет равно равняется посчитай посчитать вычисли реши чему плюс минус умножить умножь разделить раздели степени запомни знай учти спросят скажут напишут отвечай ответь говори'.split(' ').forEach(w=>VOCAB.add(w));
+function fix(text){return prep(text).map(w=>SLANG[w]||w).join(' ').split(' ').map(w=>{if(VOCAB.has(w)||w.length<4||/\d/.test(w))return w;let best=w,bd=9;for(const v of VOCAB){if(Math.abs(v.length-w.length)>2)continue;const d=lev(w,v);if(d<bd){bd=d;best=v}}return bd<=(w.length>=7?2:1)?best:w}).join(' ')}
+
+/* сравнение фразы с шаблоном: все слова шаблона есть во фразе, лишних слов немного */
+function scoreP(words,pat){const P=prep(pat);if(!P.length)return 0;const set=new Set(words),ps=new Set(P);let hit=0;for(const w of P)if(set.has(w))hit++;const cont=hit/P.length;if(cont<1)return cont*.6;
+  const pen=words.filter(w=>!ps.has(w)).map(w=>w.length<=2?.05:VOCAB.has(w)?.08:.22).sort((a,b)=>b-a);return 1-(pen.reduce((a,b)=>a+b,0)-(pen[0]||0))}
+function dialog(text,ctx,learned){const f=fix(text),w=f.split(' ').filter(Boolean);if(!w.length)return null;
+  let best=null,bv=0;
+  for(const L of learned||[]){const v=scoreP(w,L.p)+.02;if(v>bv){bv=v;best={id:'learned',reply:L.r,by:L.by}}}
+  for(const [id,pats,res] of I){for(const p of pats){let v=scoreP(w,p);if(id==='fine'&&ctx.last==='howareyou')v+=.15;if(id==='andyou'&&ctx.last!=='howareyou'&&ctx.last!=='fine')v-=.1;if((id==='yes'||id==='no')&&!ctx.offer)v-=.2;
+    if(v>bv){bv=v;best={id,res}}}}
+  return bv>=.72?best:null}
+
+/* ---------- калькулятор: находит пример даже с опечатками вокруг ---------- */
+const FILL=new Set('сколько будет равно равняется посчитай посчитать вычисли реши чему а ну пожалуйста это скажи мне бот орби быстро плиз ответ ответь сколка'.split(' '));
+function mathIn(text){let t=fix(text).replace(/умножить на|умножь на/g,'*').replace(/разделить на|раздели на/g,'/').replace(/плюс/g,'+').replace(/минус/g,'-').replace(/в степени/g,'^');
+  const m=t.match(/[-(]?\s*\d[\d\s+\-*/×÷x:^().,%]*[\d)%]/);if(!m||!/[+\-*/×÷x:^%]/.test(m[0].replace(/^\s*-/,'')))return null;
+  const rest=(t.slice(0,m.index)+' '+t.slice(m.index+m[0].length)).replace(/[=?]/g,' ').split(/\s+/).filter(Boolean);
+  if(rest.some(w=>!FILL.has(w)))return null;
+  const v=Brain.calc(m[0]);return v===null?null:{expr:m[0].replace(/\s+/g,' ').trim(),value:v}}
+
+/* ---------- обучение: «запомни, что…», «если спросят X — отвечай Y» ---------- */
+function teach(text){const t=String(text).trim();
+  let m=t.match(/^(?:орби[,\s]*)?(?:если|когда)\s+(?:тебя\s+)?(?:спросят|скажут|напишут|говорят|спрашивают)\s*[:,]?\s*[«"“]?(.+?)[»"”]?\s*[,—–-]?\s*(?:то\s+)?(?:отвечай|ответь|говори|скажи)\s*[:,]?\s*[«"“]?(.+?)[»"”]?\s*$/i);
+  if(m&&m[1].length<=80&&m[2].length<=300)return {type:'talk',p:fix(m[1]),r:m[2].trim()};
+  m=t.match(/^(?:орби[,\s]*)?(?:запомни|запомнил[аи]?|знай|учти|запиши)\s*[:,]?\s*(?:что\s+)?(.{6,400})$/i);
+  if(m)return {type:'fact',fact:m[1].trim().replace(/^[«"“]|[»"”]$/g,'')};
+  return null}
+const pickOne=a=>a[Math.floor(Math.random()*a.length)];
+return {fix,dialog,mathIn,teach,JOKES,FACTS,pickOne,base};
+})();
+if(typeof module!=='undefined')module.exports=Mind;
+
+/* ORBI CODE — модуль кода и дизайна. Без нейросетей: библиотека программ + поиск кода в интернете + генератор дизайна. */
+const Code=(()=>{
+const low=s=>String(s).toLowerCase().replace(/ё/g,'е');
+/* ---------- языки ---------- */
+const LANGS=[['python',/(python|питон|пайтон|пітон|\bpy\b)/],['typescript',/(typescript|тайпскрипт|\bts\b)/],['javascript',/(javascript|джаваскрипт|джава скрипт|\bjs\b|(^|\s)жс(\s|$)|node\.?js|(^|\s)ноде?(\s|$))/],
+ ['csharp',/(c#|си шарп|сишарп|csharp|unity|юнити)/],['cpp',/(c\+\+|cpp|плюсах|си плюс)/],['java',/(\bjava\b|джава(?! ?скрипт))/],['lua',/(\blua\b|луа|roblox|роблокс)/],
+ ['html',/(html|хтмл|верстк|страниц|сайт)/],['css',/(\bcss\b|стил[ьи] css)/],['php',/(\bphp\b|пхп)/],['go',/(\bgo\b|golang|голанг)/],['rust',/(\brust\b|раст)/],['kotlin',/(kotlin|котлин)/],['sql',/(\bsql\b|скл|базы данных|запрос к базе)/],['bash',/(bash|баш|терминал|shell)/]];
+const LNAME={python:'Python',javascript:'JavaScript',typescript:'TypeScript',csharp:'C#',cpp:'C++',java:'Java',lua:'Lua',html:'HTML',css:'CSS',php:'PHP',go:'Go',rust:'Rust',kotlin:'Kotlin',sql:'SQL',bash:'Bash'};
+function langOf(t){for(const [k,re] of LANGS)if(re.test(t))return k;return null}
+
+/* ---------- библиотека программ ---------- */
+const T=[
+['hello',/(hello world|привет мир|хелло ворлд|первую программу|простую программу)/,{
+ python:'print("Привет, мир!")',javascript:'console.log("Привет, мир!");',typescript:'const message: string = "Привет, мир!";\nconsole.log(message);',
+ java:'public class Main {\n    public static void main(String[] args) {\n        System.out.println("Привет, мир!");\n    }\n}',
+ csharp:'using System;\n\nclass Program\n{\n    static void Main()\n    {\n        Console.WriteLine("Привет, мир!");\n    }\n}',
+ cpp:'#include <iostream>\n\nint main() {\n    std::cout << "Привет, мир!" << std::endl;\n    return 0;\n}',
+ lua:'print("Привет, мир!")',go:'package main\n\nimport "fmt"\n\nfunc main() {\n    fmt.Println("Привет, мир!")\n}',
+ rust:'fn main() {\n    println!("Привет, мир!");\n}',php:'<?php\necho "Привет, мир!";',kotlin:'fun main() {\n    println("Привет, мир!")\n}',bash:'#!/bin/bash\necho "Привет, мир!"',
+ html:'<!DOCTYPE html>\n<html lang="ru">\n<head>\n  <meta charset="utf-8">\n  <title>Привет</title>\n</head>\n<body>\n  <h1>Привет, мир!</h1>\n</body>\n</html>'}],
+['calc',/(калькулятор|calculator)/,{
+ python:'def calc(a, op, b):\n    if op == "+": return a + b\n    if op == "-": return a - b\n    if op == "*": return a * b\n    if op == "/":\n        if b == 0:\n            return "Делить на ноль нельзя"\n        return a / b\n    return "Неизвестная операция"\n\nwhile True:\n    try:\n        a = float(input("Первое число: "))\n        op = input("Операция (+ - * /): ").strip()\n        b = float(input("Второе число: "))\n    except ValueError:\n        print("Нужно ввести число")\n        continue\n    print("Результат:", calc(a, op, b))\n    if input("Ещё? (да/нет): ").lower() != "да":\n        break',
+ javascript:'function calc(a, op, b) {\n  switch (op) {\n    case "+": return a + b;\n    case "-": return a - b;\n    case "*": return a * b;\n    case "/": return b === 0 ? "Делить на ноль нельзя" : a / b;\n    default: return "Неизвестная операция";\n  }\n}\n\nconsole.log(calc(10, "+", 5)); // 15\nconsole.log(calc(10, "/", 4)); // 2.5',
+ html:'<!DOCTYPE html>\n<html lang="ru">\n<head>\n<meta charset="utf-8">\n<title>Калькулятор</title>\n<style>\n  body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0f1117;font-family:system-ui,sans-serif}\n  .calc{width:280px;padding:18px;border-radius:24px;background:#1a1d27;box-shadow:0 20px 50px #0008}\n  #out{height:64px;margin-bottom:12px;padding:0 14px;border-radius:14px;background:#0f1117;color:#fff;font-size:30px;text-align:right;line-height:64px;overflow:hidden}\n  .keys{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}\n  button{height:56px;border:0;border-radius:14px;background:#262a37;color:#fff;font-size:20px;cursor:pointer}\n  button:hover{filter:brightness(1.2)}\n  .op{background:#3b6cff}.eq{background:#22c55e}\n</style>\n</head>\n<body>\n<div class="calc">\n  <div id="out">0</div>\n  <div class="keys">\n    <button>7</button><button>8</button><button>9</button><button class="op">/</button>\n    <button>4</button><button>5</button><button>6</button><button class="op">*</button>\n    <button>1</button><button>2</button><button>3</button><button class="op">-</button>\n    <button>C</button><button>0</button><button class="eq">=</button><button class="op">+</button>\n  </div>\n</div>\n<script>\n  const out = document.getElementById("out");\n  let expr = "";\n  document.querySelector(".keys").addEventListener("click", e => {\n    const k = e.target.textContent;\n    if (e.target.tagName !== "BUTTON") return;\n    if (k === "C") expr = "";\n    else if (k === "=") {\n      try { expr = String(Function("return " + expr)()); } catch { expr = "Ошибка"; }\n    } else expr = (expr === "Ошибка" ? "" : expr) + k;\n    out.textContent = expr || "0";\n  });\n<\/script>\n</body>\n</html>'}],
+['guess',/(угадай число|угадать число|угадайк)/,{
+ python:'import random\n\nsecret = random.randint(1, 100)\ntries = 0\nprint("Я загадал число от 1 до 100. Угадай!")\n\nwhile True:\n    try:\n        guess = int(input("Твой вариант: "))\n    except ValueError:\n        print("Введи целое число")\n        continue\n    tries += 1\n    if guess < secret:\n        print("Больше!")\n    elif guess > secret:\n        print("Меньше!")\n    else:\n        print(f"Угадал за {tries} попыток!")\n        break',
+ javascript:'const secret = Math.floor(Math.random() * 100) + 1;\nlet tries = 0;\n\nfunction guess(n) {\n  tries++;\n  if (n < secret) return "Больше!";\n  if (n > secret) return "Меньше!";\n  return `Угадал за ${tries} попыток!`;\n}\n\nconsole.log(guess(50));',
+ cpp:'#include <iostream>\n#include <random>\n\nint main() {\n    std::mt19937 rng(std::random_device{}());\n    int secret = std::uniform_int_distribution<int>(1, 100)(rng);\n    int guess = 0, tries = 0;\n    std::cout << "Угадай число от 1 до 100\\n";\n    while (guess != secret) {\n        std::cin >> guess;\n        tries++;\n        if (guess < secret) std::cout << "Больше!\\n";\n        else if (guess > secret) std::cout << "Меньше!\\n";\n    }\n    std::cout << "Угадал за " << tries << " попыток!\\n";\n}',
+ csharp:'using System;\n\nclass Program\n{\n    static void Main()\n    {\n        int secret = new Random().Next(1, 101), tries = 0, guess = 0;\n        Console.WriteLine("Угадай число от 1 до 100");\n        while (guess != secret)\n        {\n            if (!int.TryParse(Console.ReadLine(), out guess)) continue;\n            tries++;\n            Console.WriteLine(guess < secret ? "Больше!" : guess > secret ? "Меньше!" : $"Угадал за {tries} попыток!");\n        }\n    }\n}'}],
+['fizzbuzz',/(fizz ?buzz|физзбазз|физбаз)/,{
+ python:'for i in range(1, 101):\n    if i % 15 == 0:\n        print("FizzBuzz")\n    elif i % 3 == 0:\n        print("Fizz")\n    elif i % 5 == 0:\n        print("Buzz")\n    else:\n        print(i)',
+ javascript:'for (let i = 1; i <= 100; i++) {\n  console.log(i % 15 === 0 ? "FizzBuzz" : i % 3 === 0 ? "Fizz" : i % 5 === 0 ? "Buzz" : i);\n}',
+ java:'public class Main {\n    public static void main(String[] args) {\n        for (int i = 1; i <= 100; i++) {\n            if (i % 15 == 0) System.out.println("FizzBuzz");\n            else if (i % 3 == 0) System.out.println("Fizz");\n            else if (i % 5 == 0) System.out.println("Buzz");\n            else System.out.println(i);\n        }\n    }\n}'}],
+['fib',/(фибоначч|fibonacci)/,{
+ python:'def fibonacci(n):\n    a, b = 0, 1\n    result = []\n    for _ in range(n):\n        result.append(a)\n        a, b = b, a + b\n    return result\n\nprint(fibonacci(10))  # [0, 1, 1, 2, 3, 5, 8, 13, 21, 34]',
+ javascript:'function fibonacci(n) {\n  const result = [];\n  let a = 0, b = 1;\n  for (let i = 0; i < n; i++) {\n    result.push(a);\n    [a, b] = [b, a + b];\n  }\n  return result;\n}\n\nconsole.log(fibonacci(10));',
+ java:'public class Main {\n    public static void main(String[] args) {\n        long a = 0, b = 1;\n        for (int i = 0; i < 10; i++) {\n            System.out.print(a + " ");\n            long next = a + b;\n            a = b;\n            b = next;\n        }\n    }\n}',
+ cpp:'#include <iostream>\n\nint main() {\n    long long a = 0, b = 1;\n    for (int i = 0; i < 10; i++) {\n        std::cout << a << " ";\n        long long next = a + b;\n        a = b;\n        b = next;\n    }\n}'}],
+['factorial',/(факториал|factorial)/,{
+ python:'def factorial(n):\n    result = 1\n    for i in range(2, n + 1):\n        result *= i\n    return result\n\nprint(factorial(5))  # 120',
+ javascript:'function factorial(n) {\n  let result = 1;\n  for (let i = 2; i <= n; i++) result *= i;\n  return result;\n}\n\nconsole.log(factorial(5)); // 120',
+ java:'public class Main {\n    static long factorial(int n) {\n        long result = 1;\n        for (int i = 2; i <= n; i++) result *= i;\n        return result;\n    }\n\n    public static void main(String[] args) {\n        System.out.println(factorial(5)); // 120\n    }\n}',
+ cpp:'#include <iostream>\n\nlong long factorial(int n) {\n    long long result = 1;\n    for (int i = 2; i <= n; i++) result *= i;\n    return result;\n}\n\nint main() {\n    std::cout << factorial(5) << std::endl; // 120\n}'}],
+['prime',/(простое число|простых чисел|простые числа|prime)/,{
+ python:'def is_prime(n):\n    if n < 2:\n        return False\n    i = 2\n    while i * i <= n:\n        if n % i == 0:\n            return False\n        i += 1\n    return True\n\nprint([n for n in range(50) if is_prime(n)])',
+ javascript:'function isPrime(n) {\n  if (n < 2) return false;\n  for (let i = 2; i * i <= n; i++) if (n % i === 0) return false;\n  return true;\n}\n\nconsole.log([...Array(50).keys()].filter(isPrime));',
+ cpp:'#include <iostream>\n\nbool isPrime(int n) {\n    if (n < 2) return false;\n    for (int i = 2; i * i <= n; i++)\n        if (n % i == 0) return false;\n    return true;\n}\n\nint main() {\n    for (int n = 0; n < 50; n++)\n        if (isPrime(n)) std::cout << n << " ";\n}'}],
+['sort',/(сортировк|отсортир|sort)/,{
+ python:'def bubble_sort(arr):\n    a = arr[:]\n    for i in range(len(a)):\n        for j in range(len(a) - 1 - i):\n            if a[j] > a[j + 1]:\n                a[j], a[j + 1] = a[j + 1], a[j]\n    return a\n\ndef quick_sort(a):\n    if len(a) <= 1:\n        return a\n    pivot = a[len(a) // 2]\n    return quick_sort([x for x in a if x < pivot]) + [x for x in a if x == pivot] + quick_sort([x for x in a if x > pivot])\n\nprint(bubble_sort([5, 2, 9, 1]))\nprint(quick_sort([5, 2, 9, 1]))',
+ javascript:'function quickSort(a) {\n  if (a.length <= 1) return a;\n  const pivot = a[Math.floor(a.length / 2)];\n  return [\n    ...quickSort(a.filter(x => x < pivot)),\n    ...a.filter(x => x === pivot),\n    ...quickSort(a.filter(x => x > pivot)),\n  ];\n}\n\nconsole.log(quickSort([5, 2, 9, 1])); // [1, 2, 5, 9]\nconsole.log([5, 2, 9, 1].sort((a, b) => a - b)); // встроенная сортировка',
+ java:'import java.util.Arrays;\n\npublic class Main {\n    static void bubbleSort(int[] a) {\n        for (int i = 0; i < a.length; i++)\n            for (int j = 0; j < a.length - 1 - i; j++)\n                if (a[j] > a[j + 1]) { int t = a[j]; a[j] = a[j + 1]; a[j + 1] = t; }\n    }\n\n    public static void main(String[] args) {\n        int[] a = {5, 2, 9, 1};\n        bubbleSort(a);\n        System.out.println(Arrays.toString(a));\n    }\n}',
+ cpp:'#include <iostream>\n#include <vector>\n#include <algorithm>\n\nint main() {\n    std::vector<int> a = {5, 2, 9, 1};\n    std::sort(a.begin(), a.end());\n    for (int x : a) std::cout << x << " ";\n}'}],
+['palindrome',/(палиндром|palindrome)/,{
+ python:'def is_palindrome(s):\n    clean = "".join(ch.lower() for ch in s if ch.isalnum())\n    return clean == clean[::-1]\n\nprint(is_palindrome("А роза упала на лапу Азора"))  # True',
+ javascript:'function isPalindrome(s) {\n  const clean = s.toLowerCase().replace(/[^a-zа-яё0-9]/g, "");\n  return clean === [...clean].reverse().join("");\n}\n\nconsole.log(isPalindrome("А роза упала на лапу Азора")); // true'}],
+['password',/(парол|password)/,{
+ python:'import secrets\nimport string\n\ndef make_password(length=16):\n    chars = string.ascii_letters + string.digits + "!@#$%^&*"\n    return "".join(secrets.choice(chars) for _ in range(length))\n\nprint(make_password())',
+ javascript:'function makePassword(length = 16) {\n  const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$%^&*";\n  const bytes = crypto.getRandomValues(new Uint32Array(length));\n  return [...bytes].map(b => chars[b % chars.length]).join("");\n}\n\nconsole.log(makePassword());'}],
+['todo',/(список дел|todo|туду|заметк|задач[иа]? на html)/,{
+ html:'<!DOCTYPE html>\n<html lang="ru">\n<head>\n<meta charset="utf-8">\n<title>Список дел</title>\n<style>\n  body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f3f4f8;font-family:system-ui,sans-serif}\n  .box{width:min(380px,92vw);padding:22px;border-radius:24px;background:#fff;box-shadow:0 20px 50px #0002}\n  h1{margin:0 0 14px;font-size:24px}\n  form{display:flex;gap:8px}\n  input{flex:1;height:44px;padding:0 14px;border:1px solid #dde;border-radius:12px;font-size:16px}\n  button{height:44px;padding:0 16px;border:0;border-radius:12px;background:#111;color:#fff;cursor:pointer}\n  ul{list-style:none;padding:0;margin:14px 0 0}\n  li{display:flex;align-items:center;gap:10px;padding:10px 4px;border-bottom:1px solid #eee}\n  li.done span{text-decoration:line-through;color:#999}\n  li span{flex:1}\n  .del{background:none;color:#c33;height:auto;padding:4px 8px}\n</style>\n</head>\n<body>\n<div class="box">\n  <h1>Мои дела</h1>\n  <form id="f"><input id="t" placeholder="Новое дело…" autocomplete="off"><button>Добавить</button></form>\n  <ul id="list"></ul>\n</div>\n<script>\n  const list = document.getElementById("list");\n  document.getElementById("f").addEventListener("submit", e => {\n    e.preventDefault();\n    const input = document.getElementById("t");\n    const text = input.value.trim();\n    if (!text) return;\n    const li = document.createElement("li");\n    li.innerHTML = \'<input type="checkbox"><span></span><button class="del">✕</button>\';\n    li.querySelector("span").textContent = text;\n    li.querySelector("input").addEventListener("change", ev => li.classList.toggle("done", ev.target.checked));\n    li.querySelector(".del").addEventListener("click", () => li.remove());\n    list.append(li);\n    input.value = "";\n  });\n<\/script>\n</body>\n</html>'}],
+['snake',/(змейк|snake)/,{
+ html:'<!DOCTYPE html>\n<html lang="ru">\n<head>\n<meta charset="utf-8">\n<title>Змейка</title>\n<style>\n  body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0f1117;color:#fff;font-family:system-ui,sans-serif}\n  canvas{background:#161a24;border-radius:16px}\n  p{text-align:center;color:#9aa}\n</style>\n</head>\n<body>\n<div>\n  <canvas id="c" width="320" height="320"></canvas>\n  <p id="s">Счёт: 0 · стрелки или WASD</p>\n</div>\n<script>\n  const c = document.getElementById("c"), g = c.getContext("2d"), N = 16, S = c.width / N;\n  let snake = [{x: 8, y: 8}], dir = {x: 1, y: 0}, food = spot(), score = 0;\n  function spot() { return {x: Math.floor(Math.random() * N), y: Math.floor(Math.random() * N)}; }\n  addEventListener("keydown", e => {\n    const k = e.key.toLowerCase();\n    if ((k === "arrowup" || k === "w") && dir.y === 0) dir = {x: 0, y: -1};\n    if ((k === "arrowdown" || k === "s") && dir.y === 0) dir = {x: 0, y: 1};\n    if ((k === "arrowleft" || k === "a") && dir.x === 0) dir = {x: -1, y: 0};\n    if ((k === "arrowright" || k === "d") && dir.x === 0) dir = {x: 1, y: 0};\n  });\n  setInterval(() => {\n    const head = {x: (snake[0].x + dir.x + N) % N, y: (snake[0].y + dir.y + N) % N};\n    if (snake.some(p => p.x === head.x && p.y === head.y)) { snake = [{x: 8, y: 8}]; score = 0; }\n    snake.unshift(head);\n    if (head.x === food.x && head.y === food.y) { score++; food = spot(); } else snake.pop();\n    g.clearRect(0, 0, c.width, c.height);\n    g.fillStyle = "#ff5c7a"; g.fillRect(food.x * S + 2, food.y * S + 2, S - 4, S - 4);\n    g.fillStyle = "#5ee0a0"; snake.forEach(p => g.fillRect(p.x * S + 1, p.y * S + 1, S - 2, S - 2));\n    document.getElementById("s").textContent = "Счёт: " + score + " · стрелки или WASD";\n  }, 120);\n<\/script>\n</body>\n</html>'}],
+['clock',/(часы|clock|время на сайте)/,{
+ html:'<!DOCTYPE html>\n<html lang="ru">\n<head>\n<meta charset="utf-8">\n<title>Часы</title>\n<style>\n  body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0f1117;color:#fff;font-family:system-ui,sans-serif}\n  #t{font-size:72px;font-weight:700;letter-spacing:2px}\n  #d{text-align:center;color:#9aa;font-size:18px}\n</style>\n</head>\n<body>\n<div><div id="t"></div><div id="d"></div></div>\n<script>\n  function tick() {\n    const now = new Date();\n    document.getElementById("t").textContent = now.toLocaleTimeString("ru-RU");\n    document.getElementById("d").textContent = now.toLocaleDateString("ru-RU", {weekday: "long", day: "numeric", month: "long"});\n  }\n  tick();\n  setInterval(tick, 1000);\n<\/script>\n</body>\n</html>'}],
+['timer',/(таймер|обратный отсч|countdown|секундомер)/,{
+ python:'import time\n\nseconds = int(input("Сколько секунд? "))\nwhile seconds > 0:\n    m, s = divmod(seconds, 60)\n    print(f"{m:02d}:{s:02d}", end="\\r")\n    time.sleep(1)\n    seconds -= 1\nprint("Время вышло!")',
+ javascript:'function countdown(seconds, onTick, onDone) {\n  const id = setInterval(() => {\n    seconds--;\n    onTick(seconds);\n    if (seconds <= 0) { clearInterval(id); onDone(); }\n  }, 1000);\n}\n\ncountdown(5, s => console.log(s), () => console.log("Время вышло!"));'}],
+['fetch',/(запрос к api|api запрос|http запрос|fetch|получить данные с сервера|requests)/,{
+ javascript:'async function getData(url) {\n  const res = await fetch(url);\n  if (!res.ok) throw new Error("Ошибка " + res.status);\n  return res.json();\n}\n\ngetData("https://jsonplaceholder.typicode.com/todos/1")\n  .then(data => console.log(data))\n  .catch(err => console.error(err));',
+ python:'import requests\n\nres = requests.get("https://jsonplaceholder.typicode.com/todos/1", timeout=10)\nres.raise_for_status()\nprint(res.json())'}],
+['file',/(прочитать файл|чтение файла|записать в файл|запись в файл|работа с файл)/,{
+ python:'# запись\nwith open("notes.txt", "w", encoding="utf-8") as f:\n    f.write("Первая строка\\n")\n\n# чтение\nwith open("notes.txt", encoding="utf-8") as f:\n    for line in f:\n        print(line.strip())',
+ javascript:'// Node.js\nconst fs = require("fs");\n\nfs.writeFileSync("notes.txt", "Первая строка\\n", "utf8");\nconst text = fs.readFileSync("notes.txt", "utf8");\nconsole.log(text);',
+ csharp:'using System;\nusing System.IO;\n\nclass Program\n{\n    static void Main()\n    {\n        File.WriteAllText("notes.txt", "Первая строка\\n");\n        Console.WriteLine(File.ReadAllText("notes.txt"));\n    }\n}'}],
+['tgbot',/(телеграм бот|телеграмм бот|telegram bot|бот для телеграм|бота в телеграм|бот в телеграм)/,{
+ python:'# pip install aiogram\nimport asyncio\nfrom aiogram import Bot, Dispatcher\nfrom aiogram.filters import CommandStart\nfrom aiogram.types import Message\n\nbot = Bot(token="ТВОЙ_ТОКЕН")  # токен от @BotFather\ndp = Dispatcher()\n\n@dp.message(CommandStart())\nasync def start(message: Message):\n    await message.answer("Привет! Я бот.")\n\n@dp.message()\nasync def echo(message: Message):\n    await message.answer(message.text or "Я понимаю только текст")\n\nasync def main():\n    await dp.start_polling(bot)\n\nasyncio.run(main())'}],
+['dsbot',/(дискорд бот|discord bot|бот для дискорд|бота в дискорд|бот в дискорд)/,{
+ python:'# pip install discord.py\nimport discord\nfrom discord.ext import commands\n\nintents = discord.Intents.default()\nintents.message_content = True\nbot = commands.Bot(command_prefix="!", intents=intents)\n\n@bot.event\nasync def on_ready():\n    print(f"Вошёл как {bot.user}")\n\n@bot.command()\nasync def привет(ctx):\n    await ctx.send(f"Привет, {ctx.author.mention}!")\n\nbot.run("ТВОЙ_ТОКЕН")'}],
+['rbxdoor',/(двер|door)/,{
+ lua:'-- Script внутри модели двери: Door (Part) + ProximityPrompt внутри Door\nlocal TweenService = game:GetService("TweenService")\nlocal door = script.Parent:WaitForChild("Door")\nlocal prompt = door:WaitForChild("ProximityPrompt")\n\nlocal closed = door.CFrame\nlocal opened = closed * CFrame.Angles(0, math.rad(90), 0)\nlocal info = TweenInfo.new(0.6, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)\nlocal isOpen = false\n\nprompt.ActionText = "Открыть"\nprompt.Triggered:Connect(function()\n\tisOpen = not isOpen\n\tTweenService:Create(door, info, {CFrame = isOpen and opened or closed}):Play()\n\tprompt.ActionText = isOpen and "Закрыть" or "Открыть"\nend)'}],
+['rbxlava',/(лав[ау]|kill ?brick|убивающ|смертельн)/,{
+ lua:'-- Script внутри Part: игрок погибает при касании\nlocal part = script.Parent\n\npart.Touched:Connect(function(hit)\n\tlocal humanoid = hit.Parent:FindFirstChildOfClass("Humanoid")\n\tif humanoid then\n\t\thumanoid.Health = 0\n\tend\nend)'}],
+['rbxstats',/(leaderstats|лидерборд|таблиц[аы] лидер|монет|очки игрок)/,{
+ lua:'-- Script в ServerScriptService\nlocal Players = game:GetService("Players")\n\nPlayers.PlayerAdded:Connect(function(player)\n\tlocal stats = Instance.new("Folder")\n\tstats.Name = "leaderstats"\n\tstats.Parent = player\n\n\tlocal coins = Instance.new("IntValue")\n\tcoins.Name = "Монеты"\n\tcoins.Value = 0\n\tcoins.Parent = stats\nend)'}],
+['move',/(движени|передвижени|ходьб|управлени|movement|бег и прыж|прыжок)/,{
+ csharp:'// Unity: повесь на объект с CharacterController\nusing UnityEngine;\n\n[RequireComponent(typeof(CharacterController))]\npublic class PlayerMovement : MonoBehaviour\n{\n    public float speed = 6f;\n    public float jumpHeight = 1.4f;\n    public float gravity = -20f;\n\n    CharacterController controller;\n    Vector3 velocity;\n\n    void Start() => controller = GetComponent<CharacterController>();\n\n    void Update()\n    {\n        bool grounded = controller.isGrounded;\n        if (grounded && velocity.y < 0) velocity.y = -2f;\n\n        Vector3 move = transform.right * Input.GetAxis("Horizontal") + transform.forward * Input.GetAxis("Vertical");\n        controller.Move(move * speed * Time.deltaTime);\n\n        if (grounded && Input.GetButtonDown("Jump"))\n            velocity.y = Mathf.Sqrt(jumpHeight * -2f * gravity);\n\n        velocity.y += gravity * Time.deltaTime;\n        controller.Move(velocity * Time.deltaTime);\n    }\n}',
+ javascript:'// Движение квадрата стрелками на canvas\nconst c = document.querySelector("canvas"), g = c.getContext("2d");\nconst p = {x: 50, y: 50, speed: 4}, keys = {};\naddEventListener("keydown", e => keys[e.key] = true);\naddEventListener("keyup", e => keys[e.key] = false);\n(function loop() {\n  if (keys.ArrowLeft) p.x -= p.speed;\n  if (keys.ArrowRight) p.x += p.speed;\n  if (keys.ArrowUp) p.y -= p.speed;\n  if (keys.ArrowDown) p.y += p.speed;\n  g.clearRect(0, 0, c.width, c.height);\n  g.fillRect(p.x, p.y, 30, 30);\n  requestAnimationFrame(loop);\n})();'}],
+['class',/(класс|ооп|объектн|class)/,{
+ python:'class Animal:\n    def __init__(self, name, sound):\n        self.name = name\n        self.sound = sound\n\n    def speak(self):\n        return f"{self.name} говорит {self.sound}"\n\nclass Dog(Animal):\n    def __init__(self, name):\n        super().__init__(name, "гав")\n\nprint(Dog("Шарик").speak())',
+ java:'class Animal {\n    protected String name;\n    Animal(String name) { this.name = name; }\n    String speak() { return name + " издаёт звук"; }\n}\n\nclass Dog extends Animal {\n    Dog(String name) { super(name); }\n    @Override String speak() { return name + " говорит гав"; }\n}\n\npublic class Main {\n    public static void main(String[] args) {\n        System.out.println(new Dog("Шарик").speak());\n    }\n}',
+ javascript:'class Animal {\n  constructor(name, sound) {\n    this.name = name;\n    this.sound = sound;\n  }\n  speak() {\n    return `${this.name} говорит ${this.sound}`;\n  }\n}\n\nclass Dog extends Animal {\n  constructor(name) { super(name, "гав"); }\n}\n\nconsole.log(new Dog("Шарик").speak());'}],
+['sqltable',/(таблиц|create table|select|база данных|бд)/,{
+ sql:'-- создать таблицу\nCREATE TABLE users (\n    id INTEGER PRIMARY KEY,\n    name TEXT NOT NULL,\n    age INTEGER,\n    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP\n);\n\n-- добавить\nINSERT INTO users (name, age) VALUES (\'Дима\', 16), (\'Аня\', 17);\n\n-- выбрать\nSELECT name, age FROM users WHERE age >= 16 ORDER BY name;'}],
+['sum',/(сумм[ау] (чисел|массива|списка)|максимум|минимум|среднее)/,{
+ python:'numbers = [4, 8, 15, 16, 23, 42]\nprint("Сумма:", sum(numbers))\nprint("Максимум:", max(numbers))\nprint("Минимум:", min(numbers))\nprint("Среднее:", sum(numbers) / len(numbers))',
+ javascript:'const numbers = [4, 8, 15, 16, 23, 42];\nconst sum = numbers.reduce((a, b) => a + b, 0);\nconsole.log("Сумма:", sum);\nconsole.log("Максимум:", Math.max(...numbers));\nconsole.log("Минимум:", Math.min(...numbers));\nconsole.log("Среднее:", sum / numbers.length);'}],
+];
+const WEB_LANG={python:1,javascript:1,typescript:1,html:1};
+
+/* ---------- намерение ---------- */
+const CODEW=/(код|скрипт|програм|функци|алгоритм|напиши на |сделай на |на (python|питон|js|java|c#|c\+\+|lua|луа|html)|script|code|class |метод)/;
+const DESW=/(дизайн|кнопк|карточк|лендинг|landing|форм[ау] (входа|регистрац|логин)|форм[ау]|навбар|меню|шапк|интерфейс|\bui\b|макет|баннер|профил|тариф|прайс|главн[ау]ю страниц|страниц[ау] (для|сайта)|сайт[а]? для|сделай сайт|красив)/;
+const COLORS={синий:'#3b6cff',синем:'#3b6cff',синюю:'#3b6cff',голуб:'#2fa8ff',красн:'#ef4444',зелен:'#16a34a',фиолет:'#7c4dff',оранж:'#f97316',розов:'#ec4899',желт:'#eab308',бирюз:'#14b8a6',золот:'#c9a227',черн:'#111111',сер:'#64748b',blue:'#3b6cff',red:'#ef4444',green:'#16a34a',purple:'#7c4dff',orange:'#f97316',pink:'#ec4899',yellow:'#eab308',black:'#111111'};
+const STYLES=[['glass',/(стекл|glass|прозрачн|liquid|айфон|ios)/],['neon',/(неон|neon|светящ|киберпанк|cyber)/],['minimal',/(минимал|простой|чистый|minimal|строгий)/],['gradient',/(яркий|градиент|gradient|сочный|цветной)/],['dark',/(темн|черн[ыоа]й фон|dark|ночн)/],['light',/(светл|бел[ыо]й|light)/]];
+const TYPES=[['landing',/(лендинг|landing|сайт|главн[ау]ю страниц|страниц[ау])/],['login',/(вход|логин|регистрац|авторизац|login|sign)/],['pricing',/(тариф|прайс|цен[аы]|pricing|подписк)/],['profile',/(профил|аватар|profile)/],['navbar',/(навбар|меню|шапк|navbar|header|навигац)/],['card',/(карточк|card|товар)/],['button',/(кнопк|button)/],['form',/(форм)/]];
+function brandOf(t){const m=t.match(/[«"“]([^»"”]{1,30})[»"”]/)||t.match(/(?:названием|называется|название|для|бренд[а]?)\s+([A-Za-zА-ЯЁа-яё0-9][\wА-Яа-яЁё-]{1,20}(?:\s[A-ZА-ЯЁ][\wА-Яа-яЁё-]{1,20})?)/);
+  if(!m)return '';const b=m[1].trim();return /^(сайта|сайт|меня|игры|магазина|компании|школы|кафе|студии)$/i.test(b)?'':b}
+function parse(text,ctx){const t=low(text);
+  if(ctx&&ctx.design&&/(другой вариант|ещ[её] вариант|другой дизайн|по-другому|переделай|вариант)/.test(t))return {kind:'design',...ctx.design,seed:Math.random()};
+  if(ctx&&ctx.design&&t.split(/\s+/).length<=4&&!TYPES.some(([,re])=>re.test(t))){let changed=false;const d={...ctx.design};
+    for(const [k,re] of STYLES)if(re.test(t)){d.style=k;changed=true}
+    for(const k in COLORS)if(t.includes(k)){d.color=COLORS[k];changed=true}
+    if(changed)return {kind:'design',...d,seed:Math.random()}}
+  const lang=langOf(t),isDes=DESW.test(t)&&!/(код|скрипт|на (python|питон|js|java|c#|lua|луа))/.test(t);
+  if(isDes||(/(сделай|нарисуй|создай|придумай)/.test(t)&&TYPES.some(([,re])=>re.test(t))&&!lang)){
+    let type='landing';for(const [k,re] of TYPES)if(re.test(t)){type=k;break}if(type==='form')type='login';
+    let style='light';for(const [k,re] of STYLES)if(re.test(t)){style=k;break}
+    let color='#3b6cff';for(const k in COLORS)if(t.includes(k)){color=COLORS[k];break}
+    if(style==='light'&&color==='#111111')style='minimal';
+    return {kind:'design',type,style,color,brand:brandOf(text),seed:Math.random()}}
+  let task=null;for(const [id,re,impl] of T){if(re.test(t)){task={id,impl};break}}
+  const verb=/(напиши|сделай|создай|как сделать|как написать|пример|покажи|дай|нужен|нужна|нужно)/.test(t);
+  const strong=task&&['calc','guess','snake','todo','tgbot','dsbot','fizzbuzz','fib','factorial','prime','palindrome','hello','rbxlava','rbxstats','rbxdoor'].includes(task.id);
+  if(!CODEW.test(t)&&!(lang&&task)&&!(verb&&strong)&&!(lang&&verb))return null;
+  let L=lang;if(task&&(!L||!task.impl[L])){const ks=Object.keys(task.impl);L=L&&task.impl[L]?L:(ks.includes(L)?L:(L?null:ks[0]))}
+  return {kind:'code',lang:L||lang,task:task?task.id:null,code:task&&L&&task.impl[L]?task.impl[L]:null,want:lang,has:task?Object.keys(task.impl):[]}}
+
+/* ---------- код из интернета ---------- */
+const SIG={python:[/^\s*def \w+\(|^\s*import \w|print\(|:\s*$|elif /m],javascript:[/\bconst \w|\blet \w|=>|console\.log|function \w+\(|document\./],typescript:[/:\s*(string|number|boolean)\b|interface \w/],
+ java:[/public (static )?(class|void)|System\.out/],csharp:[/using System|Console\.Write|void (Start|Update)\(|MonoBehaviour/],cpp:[/#include|std::|cout\s*<</],lua:[/\blocal \w|\bend\b|game:GetService|:Connect\(|then\b/],
+ html:[/<\/?(div|html|body|head|button|section|p|span)[\s>]/i],css:[/^[.#]?[\w-]+\s*\{[^}]*:[^}]*;/m],php:[/<\?php|\$\w+\s*=/],go:[/package main|func \w+\(|fmt\./],rust:[/fn main|let mut|println!/],kotlin:[/fun main|val \w+ =/],sql:[/\b(SELECT|INSERT|CREATE TABLE|UPDATE)\b/i],bash:[/^#!\/bin\/(ba)?sh|\becho\b|\$\(/m]};
+function detect(code){let best=null,bv=0;for(const k in SIG){const v=SIG[k].reduce((a,re)=>a+(re.test(code)?1:0),0);if(v>bv){bv=v;best=k}}return best}
+function fromWeb(results,want,words){const out=[];
+  results.forEach(r=>{const host=(r.url||'').replace(/^https?:\/\//,'').split('/')[0].replace(/^www\./,'');
+    for(const ex of r.excerpts||[]){const re=/```([\w+#-]*)\n([\s\S]*?)```/g;let m;
+      while((m=re.exec(ex))){const code=m[2].replace(/\s+$/,'');const lines=code.split('\n').length;if(lines<2||lines>90||code.length>5000)continue;
+        const lang=(m[1]||'').toLowerCase().replace('js','javascript').replace('py','python').replace('c#','csharp').replace('cs','csharp')||detect(code);
+        let sc=Math.min(lines,30)/10;const lc=low(code);for(const w of words)if(w.length>3&&lc.includes(w))sc+=1.2;
+        if(want&&(lang===want||detect(code)===want))sc+=5;else if(want)sc-=3;
+        out.push({code,lang:SIG[lang]?lang:detect(code),host,url:r.url,sc})}}});
+  return out.sort((a,b)=>b.sc-a.sc)}
+
+/* ---------- подсветка ---------- */
+const KW='if else elif for while return def class import from as in not and or try except finally with lambda yield function const let var new this await async switch case break continue default public private protected static void int long float double bool boolean string String char using namespace include struct fn mut impl match local then end nil true false True False None null undefined println package func interface extends implements super override val fun SELECT FROM WHERE INSERT INTO VALUES CREATE TABLE UPDATE SET DELETE ORDER BY PRIMARY KEY NOT NULL echo foreach elseif'.split(' ');
+const KWS=new Set(KW);
+function highlight(code,lang){const esc=s=>s.replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+  if(lang==='html'||lang==='css')return esc(code).replace(/(&lt;\/?[a-zA-Z][\w-]*)/g,'<span class="tk">$1</span>').replace(/(&lt;!--[\s\S]*?--&gt;)/g,'<span class="tc">$1</span>');
+  const cm=lang==='python'||lang==='bash'?'#':lang==='lua'||lang==='sql'?'--':'//';
+  const re=new RegExp('('+cm.replace(/[/]/g,'\\/')+'.*)|("(?:\\\\.|[^"\\\\\\n])*"|\'(?:\\\\.|[^\'\\\\\\n])*\'|`[^`]*`)|\\b(\\d+(?:\\.\\d+)?)\\b|([A-Za-z_][\\w]*)','g');
+  let out='',last=0,m;while((m=re.exec(code))){out+=esc(code.slice(last,m.index));
+    if(m[1])out+='<span class="tc">'+esc(m[1])+'</span>';else if(m[2])out+='<span class="ts">'+esc(m[2])+'</span>';else if(m[3])out+='<span class="tn">'+m[3]+'</span>';
+    else out+=KWS.has(m[4])?'<span class="tk">'+m[4]+'</span>':esc(m[4]);last=re.lastIndex}
+  return out+esc(code.slice(last))}
+
+/* ---------- генератор дизайна ---------- */
+function hsl(hex){let r=parseInt(hex.slice(1,3),16)/255,g=parseInt(hex.slice(3,5),16)/255,b=parseInt(hex.slice(5,7),16)/255;const mx=Math.max(r,g,b),mn=Math.min(r,g,b);let h=0,s=0,l=(mx+mn)/2;
+  if(mx!==mn){const d=mx-mn;s=l>.5?d/(2-mx-mn):d/(mx+mn);h=mx===r?(g-b)/d+(g<b?6:0):mx===g?(b-r)/d+2:(r-g)/d+4;h*=60}return [h,s*100,l*100]}
+const H=(h,s,l)=>`hsl(${Math.round((h+360)%360)} ${Math.round(s)}% ${Math.round(l)}%)`;
+function theme(st,acc){const [h,s,l]=hsl(acc);const accInk=l>62?'#111':'#fff';
+  const base={acc,accInk,r:'18px',font:"'Manrope',system-ui,sans-serif"};
+  if(st==='glass')return {...base,bg:`radial-gradient(60% 70% at 15% 20%,${H(h,s,55)} 0,transparent 60%),radial-gradient(50% 60% at 85% 30%,${H(h+50,s*.9,58)} 0,transparent 60%),radial-gradient(60% 60% at 60% 100%,${H(h-40,s*.8,45)} 0,transparent 60%),#0c0e16`,surface:'rgba(255,255,255,.14)',border:'rgba(255,255,255,.35)',ink:'#fff',mute:'rgba(255,255,255,.72)',shadow:'0 20px 50px rgba(0,0,0,.35)',blur:'blur(22px) saturate(170%)',r:'26px'};
+  if(st==='neon')return {...base,bg:'#07080d',surface:'#10121b',border:H(h,s,55),ink:'#f1f3ff',mute:'#9aa0b8',shadow:`0 0 0 1px ${H(h,s,55)},0 0 28px ${H(h,s,50)}55`,glow:`0 0 18px ${acc}`,r:'14px'};
+  if(st==='minimal')return {...base,bg:'#ffffff',surface:'#ffffff',border:'#e6e6e6',ink:'#111',mute:'#666',shadow:'none',r:'6px',font:"'Inter',system-ui,sans-serif"};
+  if(st==='gradient')return {...base,bg:`linear-gradient(135deg,${H(h,s,58)},${H(h+45,s,55)})`,surface:'#ffffff',border:'transparent',ink:'#111321',mute:'#5d6275',shadow:'0 24px 60px rgba(0,0,0,.22)',heroInk:'#fff',r:'22px'};
+  if(st==='dark')return {...base,bg:'#0d0f14',surface:'#161a22',border:'#232836',ink:'#f2f4f8',mute:'#99a1b3',shadow:'0 18px 40px rgba(0,0,0,.45)'};
+  return {...base,bg:'#f5f6fa',surface:'#ffffff',border:'#e7e9f0',ink:'#12141b',mute:'#646b7d',shadow:'0 16px 40px rgba(20,24,40,.10)'}}
+function cssFor(th){return `.w{--acc:${th.acc};--ink:${th.ink};--mute:${th.mute};--sf:${th.surface};--bd:${th.border};--r:${th.r};font-family:${th.font};color:var(--ink);background:${th.bg};min-height:100%;padding:28px;box-sizing:border-box;line-height:1.5}
+.w *{box-sizing:border-box}.w h1,.w h2,.w h3{margin:0;line-height:1.1;letter-spacing:-.02em}
+.sf{background:var(--sf);border:1px solid var(--bd);border-radius:var(--r);box-shadow:${th.shadow};${th.blur?`backdrop-filter:${th.blur};-webkit-backdrop-filter:${th.blur};`:''}}
+.b{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:46px;padding:0 22px;border-radius:calc(var(--r) * .7);border:0;font:600 15px/1 ${th.font};cursor:pointer;text-decoration:none;transition:transform .15s,filter .15s}
+.b:hover{filter:brightness(1.08);transform:translateY(-1px)}.b:active{transform:scale(.98)}
+.w a{color:inherit}.b3{text-decoration:none;font-weight:600;opacity:.85}.b3:hover{opacity:1}
+.b1{background:var(--acc);color:${th.accInk};${th.glow?`box-shadow:${th.glow};`:''}}.b2{background:transparent;color:var(--ink);border:1.5px solid var(--bd)}.b3{background:none;color:var(--acc);padding:0 8px}
+.mute{color:var(--mute)}.in{width:100%;min-height:46px;padding:0 14px;border-radius:calc(var(--r) * .6);border:1px solid color-mix(in srgb,var(--ink) 16%,transparent);background:${th.blur?'rgba(255,255,255,.12)':th.bg==='#0d0f14'||th.bg==='#07080d'?'#0d0f14':'#fff'};color:var(--ink);font:15px ${th.font}}
+.tag{display:inline-block;padding:4px 12px;border-radius:99px;background:${th.blur?'rgba(255,255,255,.2)':'color-mix(in srgb,var(--acc) 16%,transparent)'};color:${th.blur?'#fff':'var(--acc)'};font-weight:700;font-size:13px}`}
+function design(p){const th=theme(p.style,p.color),v=Math.floor((p.seed||0)*3),B=p.brand||({landing:'Nova',login:'Nova',pricing:'Nova Pro',profile:'Алекс Нова',navbar:'Nova',card:'Nova',button:'Nova'}[p.type]||'Nova');
+  const hero=th.heroInk?`color:${th.heroInk}`:'';let html='',extra='';
+  const nav=`<nav class="sf" style="display:flex;align-items:center;gap:18px;padding:12px 16px;flex-wrap:wrap"><b style="font-size:18px">${B}</b><span style="flex:1"></span><a class="b3" href="#">Главная</a><a class="b3" href="#">Возможности</a><a class="b3" href="#">Цены</a><a class="b b1" href="#">Начать</a></nav>`;
+  if(p.type==='button')html=`<div style="display:grid;place-items:center;min-height:240px"><div style="display:flex;gap:12px;flex-wrap:wrap;justify-content:center"><button class="b b1">Начать</button><button class="b b2">Подробнее</button><button class="b b3">Отмена</button></div></div>`;
+  else if(p.type==='navbar')html=nav+`<div style="min-height:180px"></div>`;
+  else if(p.type==='card')html=`<div style="display:grid;place-items:center;min-height:300px"><article class="sf" style="width:min(320px,100%);overflow:hidden"><div style="height:150px;background:linear-gradient(135deg,var(--acc),color-mix(in srgb,var(--acc) 40%,#fff))"></div><div style="padding:18px"><span class="tag">Новинка</span><h3 style="margin-top:10px;font-size:22px">${B}</h3><p class="mute" style="margin:6px 0 16px">Короткое описание товара или услуги, которое объясняет главное.</p><div style="display:flex;align-items:center;justify-content:space-between"><b style="font-size:20px">1 990 ₽</b><button class="b b1">Купить</button></div></div></article></div>`;
+  else if(p.type==='login')html=`<div style="display:grid;place-items:center;min-height:380px"><form class="sf" style="width:min(360px,100%);padding:26px;display:grid;gap:12px" onsubmit="return false"><h2 style="font-size:26px">Вход в ${B}</h2><p class="mute" style="margin:0 0 4px">Рады видеть тебя снова</p><input class="in" placeholder="Почта"><input class="in" type="password" placeholder="Пароль"><button class="b b1" style="width:100%">Войти</button><p class="mute" style="margin:4px 0 0;text-align:center;font-size:14px">Нет аккаунта? <a href="#" style="color:var(--acc)">Регистрация</a></p></form></div>`;
+  else if(p.type==='profile')html=`<div style="display:grid;place-items:center;min-height:340px"><div class="sf" style="width:min(340px,100%);padding:24px;text-align:center"><div style="width:84px;height:84px;margin:0 auto 12px;border-radius:50%;display:grid;place-items:center;font-size:30px;font-weight:700;background:var(--acc);color:${th.accInk}">${B.trim().split(/\s+/).map(w=>w[0]).join('').slice(0,2).toUpperCase()}</div><h3 style="font-size:22px">${B}</h3><p class="mute" style="margin:4px 0 16px">Дизайнер и разработчик</p><div style="display:flex;justify-content:space-around;margin-bottom:18px"><div><b>128</b><div class="mute" style="font-size:13px">постов</div></div><div><b>4.2k</b><div class="mute" style="font-size:13px">подписчиков</div></div><div><b>310</b><div class="mute" style="font-size:13px">подписок</div></div></div><button class="b b1" style="width:100%">Подписаться</button></div></div>`;
+  else if(p.type==='pricing'){const tiers=[['Старт','0 ₽',['1 проект','Базовые функции']],['Про','490 ₽',['10 проектов','Все функции','Поддержка']],['Команда','1 490 ₽',['Без лимитов','Командный доступ','Приоритет']]];
+    html=`<h2 style="text-align:center;font-size:30px;${hero}">Тарифы ${B}</h2><p class="mute" style="text-align:center;margin:6px 0 22px;${hero}">Выбери план, который подходит тебе</p><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px">${tiers.map((t,i)=>`<div class="sf" style="padding:20px;${i===1?'outline:2px solid var(--acc);':''}"><b>${t[0]}</b><div style="font-size:30px;font-weight:800;margin:6px 0">${t[1]}<span class="mute" style="font-size:14px;font-weight:500"> / мес</span></div><ul style="padding-left:18px;margin:0 0 16px" class="mute">${t[2].map(x=>`<li>${x}</li>`).join('')}</ul><button class="b ${i===1?'b1':'b2'}" style="width:100%">Выбрать</button></div>`).join('')}</div>`}
+  else{const feats=[['Быстро','Всё загружается мгновенно и работает плавно.'],['Красиво','Продуманный дизайн до последнего пикселя.'],['Надёжно','Данные под защитой, работает без сбоев.']];
+    const center=v!==1;
+    html=nav+`<section style="padding:48px 8px 36px;${center?'text-align:center':''};display:grid;${center?'':'grid-template-columns:repeat(auto-fit,minmax(240px,1fr));align-items:center;'}gap:24px"><div><span class="tag">Новое</span><h1 style="font-size:clamp(34px,6vw,56px);margin:14px 0 12px;${hero}">${B} — делай больше,<br>чем вчера</h1><p class="mute" style="font-size:18px;max-width:520px;${center?'margin:0 auto 22px':'margin:0 0 22px'};${hero}">Короткий текст о том, чем ${B} полезен и почему его стоит попробовать прямо сейчас.</p><div style="display:flex;gap:10px;flex-wrap:wrap;${center?'justify-content:center':''}"><a class="b b1" href="#">Попробовать</a><a class="b b2" href="#" style="${hero}">Подробнее</a></div></div>${center?'':`<div class="sf" style="height:240px;background:linear-gradient(135deg,var(--acc),color-mix(in srgb,var(--acc) 30%,transparent))"></div>`}</section><section style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px">${feats.map(f=>`<div class="sf" style="padding:20px"><div style="width:40px;height:40px;border-radius:12px;background:var(--acc);margin-bottom:12px${th.glow?`;box-shadow:${th.glow}`:''}"></div><h3 style="font-size:18px">${f[0]}</h3><p class="mute" style="margin:6px 0 0">${f[1]}</p></div>`).join('')}</section><footer class="mute" style="text-align:center;padding:28px 0 4px;font-size:14px;${hero}">© ${new Date().getFullYear()} ${B}</footer>`}
+  const css=cssFor(th)+extra;
+  const doc=`<!DOCTYPE html>\n<html lang="ru">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width,initial-scale=1">\n<title>${B}</title>\n<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;800&family=Inter:wght@400;600;800&display=swap" rel="stylesheet">\n<style>\nhtml,body{margin:0;height:100%}\n${css}\n</style>\n</head>\n<body class="w">\n${html}\n</body>\n</html>`;
+  return {css,html,doc,brand:B}}
+const TNAME={landing:'лендинг',login:'форма входа',pricing:'тарифы',profile:'профиль',navbar:'меню',card:'карточка',button:'кнопки'};
+const SNAME={glass:'стекло',neon:'неон',minimal:'минимализм',gradient:'яркий градиент',dark:'тёмный',light:'светлый'};
+function teach(text){const m=String(text).match(/^(?:орби[,\s]*)?запомни код(?:\s+(?:для|на|как))?\s+(.{3,80}?)\s*[:\n]\s*(?:```[\w+#-]*\n?)?([\s\S]{8,6000}?)(?:```)?\s*$/i);return m?{task:m[1].trim(),code:m[2].replace(/\s+$/,'')}:null}
+return {parse,design,fromWeb,highlight,detect,teach,LNAME,TNAME,SNAME,COLORS};
+})();
+if(typeof module!=='undefined')module.exports=Code;
+
+/* ---------- Орби: чат-бот с общей памятью ---------- */
+const bot={topic:'',intent:'',results:null,A:null,used:new Set(),busy:false,ctx:{last:'',offer:''},fix:null,qa:new Map(),talk:[]};
+const SID='orbis-'+Math.random().toString(36).slice(2)+Date.now().toString(36);
+const botLog=$('#botLog'),botScroll=$('#botScroll');
+const sleep=ms=>new Promise(z=>setTimeout(z,ms));
+const safeUrl=u=>/^https?:\/\//i.test(u||'')?u:'';
+const cap=s=>s?s.charAt(0).toUpperCase()+s.slice(1):s;
+const pickOne=Mind.pickOne;
+const canLearn=()=>!!(S.db&&S.myId&&S.canWrite);
+function say(html,who,full){const d=document.createElement('div');d.className='bm '+(who||'bot')+(full?' full':'');d.innerHTML=html;botLog.append(d);botScroll.scrollTop=botScroll.scrollHeight;return d}
+const chips=list=>`<div class="chips">${list.map(t=>typeof t==='string'?`<button type="button" class="chip" data-say="${esc(t)}">${esc(t)}</button>`:`<button type="button" class="chip" ${t.attr}>${esc(t.label)}</button>`).join('')}</div>`;
+const srcList=arr=>arr&&arr.length?`<p class="src">Источники: ${arr.map(x=>safeUrl(x.url)?`<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.host)}</a>`:esc(x.host)).join(' · ')}</p>`:'';
+const kwHtml=A=>{const k=Brain.keywords(A,10);return k.length?`<p class="src">Слова из найденных текстов: ${k.map(w=>`<span class="kw">${esc(w)}</span>`).join('')}</p>`:''};
+const fb=id=>canLearn()&&id?`<div class="chips fb" data-id="${esc(id)}"><button type="button" class="chip" data-v="1">Верно</button><button type="button" class="chip" data-v="-1">Неверно</button><button type="button" class="chip" data-fix="1">Исправить</button></div>`:'';
+const votes=d=>Object.values((d&&d.v)||{}).reduce((a,b)=>a+(+b||0),0);
+const fill=t=>t.replace('{, name}',me.nick?', '+me.nick:'').replace('{name}',me.nick||'друг').replace('{known}',String(bot.qa.size)).replace('{site}',(config&&config.name)||'ORBIS');
+const idOf=(pre,st)=>pre+hash([...st].sort().join(' ')).toString(36);
+
+/* ---------- общая память: слушаем базу ---------- */
+function updStats(){const taught=[...bot.qa.values()].filter(x=>x.kind==='taught').length;
+  $('#botStats').textContent=S.db?`Память Орби: ${bot.qa.size} ${plural(bot.qa.size,'ответ','ответа','ответов')} · ${taught} выучено от людей · ${bot.talk.length} ${plural(bot.talk.length,'фраза','фразы','фраз')} разговора`:'Общая память включится, когда ты зайдёшь в аккаунт.';
+  renderBrainAdmin()}
+(async()=>{for(let i=0;i<80&&!S.ready;i++)await sleep(250);updStats();if(!S.db)return;
+  try{S.db.collection('brain/v1/qa').orderBy('at','desc').limit(1000).onSnapshot(s=>{bot.qa=new Map(s.docs.map(d=>[d.id,d.data()||{}]));updStats()},()=>{})}catch(e){}
+  try{S.db.collection('brain/v1/talk').limit(500).onSnapshot(s=>{bot.talk=s.docs.map(d=>({id:d.id,...(d.data()||{})})).filter(x=>typeof x.p==='string'&&typeof x.r==='string');updStats()},()=>{})}catch(e){}})();
+function recall(text){const Q=new Set(Brain.keyStems(text));if(Q.size<1)return null;let best=null,bv=0;
+  for(const [id,d] of bot.qa){if(!Array.isArray(d.st)||typeof d.a!=='string')continue;const F=new Set(d.st);let k=0;for(const x of Q)if(F.has(x))k++;
+    const jac=k/(Q.size+F.size-k),cont=k/Q.size,vs=votes(d);
+    const v=d.kind==='taught'?(Q.size>=2&&cont>=.75?Math.max(jac,cont*.9):jac):jac;const need=d.kind==='taught'?.6:.72;
+    if(v>=need&&vs>(d.kind==='taught'?-2:-1)&&v+vs*.02>bv){bv=v+vs*.02;best={id,d}}}
+  return best}
+async function remember(id,doc){if(!canLearn()||bot.qa.has(id))return;try{await S.db.collection('brain/v1/qa').doc(id).set(doc)}catch(e){}}
+
+/* ---------- разговор ---------- */
+function helpText(){return `<p>Я <b>Орби</b>. Спроси меня <b>что угодно</b> — отвечу сам или найду в интернете. Ещё умею: <b>писать код</b> на Python, JS, C#, C++, Java, Lua и других, <b>делать дизайн</b> — кнопки, карточки, формы, лендинги, <b>тест</b> по теме, <b>текст</b>, считать примеры и шутить.</p><p>Я учусь у всех: нажимай «Верно», «Неверно» или «Исправить» под ответом, пиши «запомни, что …» или «если спросят X — отвечай Y». Это запомнится для всех на сайте.</p>`}
+function hello(){say(helpText()+chips(['Как дела?','Напиши калькулятор на Python','Сделай сайт для кафе «Луна» в стекле','Сделай змейку','Когда построили Крымский мост?']))}
+hello();
+function dialogReply(d){const c=bot.ctx;
+  if(d.id==='learned'){c.last='learned';return say(`<p>${esc(d.reply)}</p><p class="src">Этой фразе меня научили люди на сайте.</p>`)}
+  const r=pickOne(d.res);c.last=d.id;
+  if(r==='HELP')return say(helpText());
+  if(r==='JOKE'){c.offer='joke';return say(`<p>${esc(pickOne(Mind.JOKES))}</p>`+chips(['Ещё шутку','Расскажи факт']))}
+  if(r==='FACT'){c.offer='fact';return say(`<p>${esc(pickOne(Mind.FACTS))}</p>`+chips(['Ещё факт','Расскажи анекдот']))}
+  const now=new Date();
+  if(r==='TIME')return say(`<p>Сейчас <b>${now.toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'})}</b>.</p>`);
+  if(r==='DATE')return say(`<p>Сегодня <b>${now.toLocaleDateString('ru-RU',{weekday:'long',day:'numeric',month:'long',year:'numeric'})}</b>.</p>`);
+  if(r==='YES'){const o=c.offer;c.offer='';if(o==='joke')return dialogReply({id:'joke',res:['JOKE']});if(o==='fact')return dialogReply({id:'fact',res:['FACT']});if(o==='quiz'&&bot.topic)return ask('тест по этому');return say('<p>Отлично! О чём поговорим? Спроси что угодно.</p>')}
+  if(d.id==='bad'){c.offer='fact'}
+  return say(`<p>${esc(fill(r))}</p>`)}
+
+/* ---------- поиск в интернете ---------- */
+function errText(e){const c=e&&e.code;
+  if(c==='no_mcp'||c==='not_granted'||c==='capability_disabled'||c==='capability_removed')return 'Поиск в интернете недоступен в этом окне. Открой сайт на claude.ai, войдя в свой аккаунт.';
+  if(c==='server_not_connected'||c==='server_not_found')return 'Чтобы я мог искать в интернете, подключи Parallel Search: claude.ai → Settings → Connectors. Потом спроси ещё раз.';
+  if(c==='needs_reauth')return 'Подключение Parallel Search устарело. Переподключи его в claude.ai → Settings → Connectors.';
+  if(c==='selection_required')return 'У тебя несколько подключений Parallel Search — выбери одно в окне claude.ai и спроси ещё раз.';
+  if(c==='not_in_manifest')return 'Поиск для этой страницы не разрешён. Разреши Parallel Search, когда claude.ai спросит, и попробуй снова.';
+  if(c==='blocked_by_policy')return 'Поиск заблокирован настройками твоей организации.';
+  if(c==='tool_error')return 'Поиск вернул ошибку: '+String(e.message||'').slice(0,160);
+  return 'Не получилось сходить в интернет (Википедия / Stack Overflow). Проверь связь и попробуй ещё раз.'}
+async function webSearch(topic,question){
+  const mcp=await use('mcp');if(!mcp)throw {code:'no_mcp'};
+  const short=t=>String(t).split(/\s+/).slice(0,6).join(' ');
+  const input=question?{objective:'Ответ на вопрос: '+question,search_queries:[...new Set([short(question.replace(/\?/g,'')),short(topic)])].filter(Boolean),session_id:SID}
+    :{objective:'Факты, определения и подробности про: '+topic,search_queries:[topic,topic+' это',topic+' интересные факты'],session_id:SID};
+  const run=()=>mcp.callTool('Parallel Search','web_search',input,{cache:{staleTime:600000,gcTime:3600000}});
+  let r;try{r=await run()}catch(e){if(e&&e.retryable){await sleep(Math.min(e.retryAfterMs||1500,8000)+Math.random()*500);r=await run()}else throw e}
+  let p=r&&r.payload;if(typeof p==='string'){try{p=JSON.parse(p)}catch(x){p=null}}
+  return (p&&Array.isArray(p.results))?p.results.filter(x=>x&&Array.isArray(x.excerpts)):[];
+}
+/* живой язык поверх найденных предложений */
+const tidy=s=>s.replace(/\s*\([^)]{0,60}\)/g,'').replace(/[“”]\s*/g,'«').replace(/«([^«]*)«/g,'«$1»').replace(/\s+([,.;:!?])/g,'$1').replace(/\s{2,}/g,' ').trim();
+function lowerIfCommon(s,A){const w=(s.match(/^[А-ЯЁA-Z][а-яёa-z]+/)||[''])[0];if(!w)return s;const lw=w.toLowerCase();
+  if(/^[А-ЯЁA-Z]{2,}/.test(s))return s;const proper=A.S.some(x=>x.w.slice(1).includes(w));return proper?s:lw+s.slice(w.length)}
+const LEADS={when:['Это было {in}{s}.','Ответ: {s}.'],num:['Ответ — {s}.','Получается {s}.'],who:['Это {s}.'],where:['Это {s}.']};
+function renderAnswer(A,res,qtype,question){const r=Brain.answer(A,qtype);if(!r)return say('<p>Не нашёл ответа. Попробуй спросить по-другому.</p>');
+  const sh=(r.short||'').replace(/\.+$/,'');
+  const lead=r.short&&LEADS[qtype]?pickOne(LEADS[qtype]).replace('{in}',/^\d/.test(sh)?'в ':'').replace('{s}',sh):pickOne(['Вот что я нашёл.','Смотри, что пишут.','Коротко так.']);
+  const best=tidy(r.best.text),sup=r.support.map((s,i)=>(['Кроме того, ','А ещё ','Также '][i%3])+lowerIfCommon(tidy(s.text),A));
+  const src=[r.best,...r.support].map(s=>({host:s.host,url:s.url})).filter((x,i,a)=>a.findIndex(y=>y.host===x.host)===i).slice(0,3);
+  const st=Brain.keyStems(question),id=idOf('q',st);
+  say((r.short?`<p class="ans">${esc(r.short)}</p>`:'')+`<p>${esc(lead)} ${esc(best)}</p>`+sup.map(t=>`<p>${esc(t)}</p>`).join('')+srcList(src)+fb(id)+chips(['Подробнее про это','Тест по этому']),'bot',true);
+  [r.best,...r.support].forEach(s=>bot.used.add(s.text));bot.intent='summary';bot.ctx.offer='quiz';
+  if(st.length)remember(id,{q:question.slice(0,200),st:st.slice(0,24),a:[best,...sup].join(' ').slice(0,900),short:(r.short||'').slice(0,80),src,by:S.myId,kind:'web',at:Date.now(),v:{}})}
+function renderMemory(m,question){const d=m.d,vs=votes(d);
+  if(d.kind==='code'){const L=d.lang||Code.detect(d.a)||'';say(`<p class="src">Знаю из общей памяти · код${d.src&&d.src.length?' из интернета':' от людей'}${vs?` · оценка ${vs>0?'+':''}${vs}`:''}</p>`+codeBlock(d.a,L,L==='html')+srcList(Array.isArray(d.src)?d.src.filter(x=>x&&x.host):[])+fb(m.id)+chips([{label:'Поискать другой код',attr:`data-force="${esc(question)}"`}]),'bot',true);bot.intent='code';return}
+  say(`<p class="src">Знаю из общей памяти · ${d.kind==='taught'?'этому научили люди':'находил раньше'}${vs?` · оценка ${vs>0?'+':''}${vs}`:''}</p>`+(d.short?`<p class="ans">${esc(d.short)}</p>`:'')+`<p>${esc(d.a)}</p>`+srcList(Array.isArray(d.src)?d.src.filter(x=>x&&x.host):[])+fb(m.id)+chips([{label:'Поискать в интернете заново',attr:`data-force="${esc(question)}"`},'Тест по этому']),'bot',true);
+  bot.topic=Brain.keyStems(question).length?Brain.parse(question,bot.topic).topic||bot.topic:bot.topic;bot.ctx.offer='quiz'}
+function renderQuiz(A,res,count){const qs=Brain.quiz(A,count,bot.used);
+  if(!qs.length)return renderSummary(A,res,5,'Для вопросов не хватило текста, вот что нашёл:');
+  const id='q'+Date.now();
+  say(`<h4>Тест: ${esc(cap(A.title||bot.topic))}</h4><p>${qs.length} ${plural(qs.length,'вопрос','вопроса','вопросов')}. Вопросы и варианты я собрал из предложений и слов с сайтов.</p>`+
+    qs.map((q,i)=>`<div class="qz" data-a="${q.answer}" data-quiz="${id}"><p class="qq">${i+1}. ${esc(q.q)}</p><div class="qo">${q.options.map((o,j)=>`<button type="button" data-o="${j}">${esc(o)}</button>`).join('')}</div><p class="qe" hidden>${esc(q.explain)} <span>· ${esc(q.host)}</span></p></div>`).join('')+
+    `<p class="score" id="${id}">Ответов: 0 из ${qs.length}</p>`+srcList(Brain.sources(res,5))+chips(['Ещё вопросы','Текст про это','Кратко']),'bot',true);bot.intent='quiz'}
+function renderEssay(A,res){const e=Brain.essay(A,bot.topic,bot.used);if(!e)return say('<p>Нашёл слишком мало текста для рассказа. Попробуй другую формулировку.</p>');
+  say(`<h4>${esc(cap(e.title))}</h4>`+e.paras.map(p=>`<p>${esc(tidy(p))}</p>`).join('')+kwHtml(A)+srcList(Brain.sources(res,5))+chips(['Тест по этому','Ещё текст','Кратко']),'bot',true);bot.intent='essay';bot.ctx.offer='quiz'}
+function renderDefine(A,res,question){const d=Brain.define(A);if(!d.length)return say('<p>Не нашёл определения. Попробуй спросить иначе.</p>');
+  const st=Brain.keyStems(question),id=idOf('q',st),a=d.map(s=>tidy(s.text));
+  say(`<p><b>${esc(a[0])}</b></p>`+a.slice(1).map(s=>`<p>${esc(s)}</p>`).join('')+srcList(Brain.sources(res,4))+fb(id)+chips(['Тест по этому','Текст про это']),'bot',true);bot.intent='define';bot.ctx.offer='quiz';
+  if(st.length)remember(id,{q:question.slice(0,200),st:st.slice(0,24),a:a.join(' ').slice(0,900),short:'',src:Brain.sources(res,3).map(x=>({host:x.host,url:x.url})),by:S.myId,kind:'web',at:Date.now(),v:{}})}
+function renderSummary(A,res,n,lead){const top=Brain.pick(A.S,n||5,bot.used);top.forEach(s=>bot.used.add(s.text));
+  if(!top.length)return say('<p>Больше ничего нового не нашёл по этой теме. Спроси про что-нибудь другое.</p>');
+  say(`<p>${esc(lead||'Вот главное про «'+(A.title||bot.topic)+'»:')}</p><ul>${top.map(s=>`<li>${esc(tidy(s.text))}</li>`).join('')}</ul>`+kwHtml(A)+srcList(Brain.sources(res,5))+chips(['Тест по этому','Текст про это','Ещё']),'bot',true);bot.intent='summary';bot.ctx.offer='quiz'}
+
+/* ---------- главный цикл мозга ---------- */
+async function ask(text,opt){
+  text=String(text||'').trim().slice(0,300);if(!text||bot.busy)return;opt=opt||{};
+  if(!opt.silent)say(esc(text),'me');
+  /* 1. ждём исправление */
+  if(bot.fix){const f=bot.fix;bot.fix=null;
+    if(/^(отмена|отмени|не надо|нет)$/i.test(text))return say('<p>Хорошо, оставлю как было.</p>');
+    try{await S.db.collection('brain/v1/qa').doc(f.id).set({q:f.q.slice(0,200),st:f.st.slice(0,24),a:text.slice(0,900),short:'',src:[],by:S.myId,kind:'taught',at:Date.now(),v:{}});
+      return say(`<p>Запомнил! Теперь на «${esc(f.q)}» я буду отвечать так — для всех на сайте.</p>`)}catch(e){return say('<p>Не получилось сохранить. Писать в память могут люди с доступом «Участник».</p>')}}
+  /* 2. обучение */
+  const ct=Code.teach(text);if(ct)return teachCode(ct);
+  const t=Mind.teach(text);
+  if(t){if(!canLearn())return say('<p>Учить меня можно после входа в аккаунт с доступом «Участник».</p>');
+    try{if(t.type==='talk'){await S.db.collection('brain/v1/talk').doc('t'+hash(t.p).toString(36)).set({p:t.p.slice(0,80),r:t.r.slice(0,300),by:S.myId,at:Date.now()});return say(`<p>Понял! Когда напишут «${esc(t.p)}», я отвечу: «${esc(t.r)}».</p>`)}
+      const st=Brain.keyStems(t.fact);if(st.length<2)return say('<p>Слишком коротко — напиши факт полностью, например: «запомни, что Крымский мост открыли в 2018 году».</p>');
+      await S.db.collection('brain/v1/qa').doc(idOf('f',st)).set({q:t.fact.slice(0,200),st:st.slice(0,24),a:t.fact.slice(0,900),short:'',src:[],by:S.myId,kind:'taught',at:Date.now(),v:{}});
+      return say('<p>Запомнил! Теперь это знают все, кто говорит со мной.</p>')}catch(e){return say('<p>Не получилось сохранить в память. Попробуй ещё раз.</p>')}}
+  /* 3. рефлексы: примеры */
+  const m=Mind.mathIn(text);
+  if(m)return say(`<p>${esc(m.expr)} = <b class="ans" style="display:inline">${esc(m.value.toLocaleString('ru-RU',{maximumFractionDigits:10}))}</b></p>`);
+  /* 4. разговор */
+  if(!opt.force){const d=Mind.dialog(text,bot.ctx,bot.talk);if(d)return dialogReply(d)}
+  /* 4б. код и дизайн */
+  const cp=Code.parse(text,bot.codeCtx);if(cp)return cp.kind==='design'?renderDesign(cp):renderCode(cp,text,opt);
+  /* 5. знания: память → интернет */
+  const p=Brain.parse(text,bot.topic);
+  if(p.intent==='hello'||p.intent==='help')return say(helpText());
+  if(p.intent==='thanks')return dialogReply({id:'thanks',res:['Пожалуйста! Спрашивай ещё.']});
+  if(p.intent==='chat')return dialogReply({id:p.chat,res:[{time:'TIME',date:'DATE',joke:'JOKE',howareyou:'Отлично! А у тебя как?',creator:'Меня создали для сайта {site}.'}[p.chat]||'Я тут!']});
+  if(p.intent==='calc')return say(`<p>${esc(p.expr)} = <b>${esc(String(p.value))}</b></p>`);
+  if(!p.topic)return say('<p>Про что? Напиши тему или вопрос, например: «Когда построили Крымский мост?»</p>');
+  const intent=p.more&&p.intent==='summary'?(bot.intent||'summary'):p.intent;
+  const question=p.intent==='answer'?p.query:text;
+  if(!opt.force&&!p.more&&(intent==='answer'||intent==='define')){const mem=recall(question);if(mem)return renderMemory(mem,question)}
+  const same=p.intent!=='answer'&&!opt.force&&bot.A&&norm2(p.topic)===norm2(bot.topic);
+  bot.busy=true;$('#botSend').disabled=true;
+  let A=bot.A,res=bot.results;
+  if(!same){
+    const st=say(`Ищу в интернете: «${esc(p.intent==='answer'?p.query:p.topic)}»<span class="typing"><i></i><i></i><i></i></span>`);
+    try{res=await webSearch(p.topic,p.intent==='answer'?p.query:null)}catch(e){st.innerHTML=esc(errText(e));
+      if(e&&e.code==='approval_required'){st.innerHTML=esc('Нужно твоё разрешение на поиск в интернете.')+chips([{label:'Разрешить и искать',attr:`data-force="${esc(text)}"`}])}
+      bot.busy=false;$('#botSend').disabled=false;return}
+    if(!res.length){st.innerHTML='Я не нашёл ничего подходящего. Скажи по-другому — или научи меня: «запомни, что …»';bot.busy=false;$('#botSend').disabled=false;return}
+    st.innerHTML=`Читаю ${res.length} ${plural(res.length,'сайт','сайта','сайтов')} и подбираю слова<span class="typing"><i></i><i></i><i></i></span>`;
+    await sleep(300);A=Brain.analyze(res,p.topic);st.remove();
+    bot.topic=p.topic;bot.A=A;bot.results=res;bot.used=new Set();
+  }
+  if(A.S.length<3)say('<p>Нашёл слишком мало текста про это. Попробуй сформулировать иначе.</p>');
+  else if(intent==='quiz')renderQuiz(A,res,p.count);
+  else if(intent==='essay')renderEssay(A,res);
+  else if(intent==='define')renderDefine(A,res,text);
+  else if(intent==='answer')renderAnswer(A,res,p.qtype,question);
+  else renderSummary(A,res,p.intent==='facts'?p.count:5);
+  bot.busy=false;$('#botSend').disabled=false;
+}
+const norm2=s=>String(s).toLowerCase().replace(/ё/g,'е').split(/\s+/).map(Brain.stem).join(' ');
+$('#botForm').addEventListener('submit',e=>{e.preventDefault();const v=$('#botIn').value;$('#botIn').value='';ask(v)});
+botLog.addEventListener('click',async e=>{
+  const f=e.target.closest('[data-force]');if(f){ask(f.dataset.force,{force:true});return}
+  const c=e.target.closest('[data-say]');if(c){ask(c.dataset.say);return}
+  const v=e.target.closest('.fb .chip');if(v){const box=v.closest('.fb'),id=box.dataset.id,d=bot.qa.get(id);
+    if(v.dataset.fix){const q=d?d.q:'';bot.fix={id,q:q||'этот вопрос',st:d&&Array.isArray(d.st)?d.st:[]};box.innerHTML='<span class="sm">Жду правильный ответ…</span>';
+      return say('<p>Напиши правильный ответ одним сообщением — я запомню его для всех. Или напиши «отмена».</p>')}
+    const val=+v.dataset.v;box.innerHTML=`<span class="sm">${val>0?'Спасибо! Запомнил, что ответ верный.':'Понял, этот ответ хуже — учту.'}</span>`;
+    if(d&&canLearn()){try{await S.db.collection('brain/v1/qa').doc(id).update({v:{[S.myId]:val}})}catch(err){}}
+    if(val<0&&d)say('<p>Хочешь, я поищу заново или ты подскажешь правильный ответ?</p>'+chips([{label:'Искать заново',attr:`data-force="${esc(d.q)}"`},{label:'Я подскажу',attr:`data-fixid="${esc(id)}"`}]));
+    return}
+  const fx=e.target.closest('[data-fixid]');if(fx){const id=fx.dataset.fixid,d=bot.qa.get(id);bot.fix={id,q:d?d.q:'этот вопрос',st:d&&Array.isArray(d.st)?d.st:[]};return say('<p>Напиши правильный ответ одним сообщением — я запомню его для всех.</p>')}
+  const b=e.target.closest('.qo button');if(!b)return;const q=b.closest('.qz');if(q.dataset.done)return;q.dataset.done='1';
+  const ok=+b.dataset.o===+q.dataset.a;q.dataset.ok=ok?'1':'0';
+  q.querySelectorAll('.qo button').forEach(x=>{x.disabled=true;if(+x.dataset.o===+q.dataset.a)x.classList.add('ok')});if(!ok)b.classList.add('bad');
+  const ex=q.querySelector('.qe');ex.hidden=false;ex.prepend(document.createTextNode(ok?'Верно! ':'Неверно. '));
+  const id=q.dataset.quiz,all=botLog.querySelectorAll(`[data-quiz="${id}"]`),done=[...all].filter(x=>x.dataset.done),right=done.filter(x=>x.dataset.ok==='1').length;
+  const sc=document.getElementById(id);if(sc)sc.textContent=done.length===all.length?`Готово: ${right} из ${all.length} верно${right===all.length?' — отлично!':''}`:`Ответов: ${done.length} из ${all.length}, верно ${right}`;
+});
+
+/* ---------- админка: модерация памяти ---------- */
+function renderBrainAdmin(){if(page!=='admin'||!$('#memList'))return;
+  const qa=[...bot.qa.entries()],taught=qa.filter(([,d])=>d.kind==='taught');
+  $('#memStat').textContent=`${qa.length} ответов в памяти, из них ${taught.length} от людей; ${bot.talk.length} фраз разговора.`;
+  const rows=[...taught.map(([id,d])=>({id,col:'qa',a:d.q,b:d.a,t:'факт / исправление',vs:votes(d)})),...bot.talk.map(x=>({id:x.id,col:'talk',a:x.p,b:x.r,t:'фраза',vs:0})),...qa.filter(([,d])=>d.kind!=='taught').slice(0,40).map(([id,d])=>({id,col:'qa',a:d.q,b:d.a,t:'из интернета',vs:votes(d)}))];
+  $('#memList').innerHTML=rows.length?rows.map(r=>`<tr><td>${esc(String(r.a||'').slice(0,90))}</td><td>${esc(String(r.b||'').slice(0,140))}</td><td>${esc(r.t)}${r.vs?` · ${r.vs>0?'+':''}${r.vs}`:''}</td><td><button class="btn soft" style="min-height:36px;padding:0 12px" data-del="${esc(r.col)}:${esc(r.id)}">Удалить</button></td></tr>`).join(''):'<tr><td colspan="4" class="sm">Память пока пустая</td></tr>'}
+document.addEventListener('click',async e=>{const b=e.target.closest('#memList [data-del]');if(!b||!S.admin||!S.db)return;const [col,id]=b.dataset.del.split(':');b.disabled=true;
+  try{await S.db.collection('brain/v1/'+col).doc(id).delete()}catch(err){b.disabled=false;toast('Не удалось удалить')}});
+addEventListener('hashchange',()=>setTimeout(renderBrainAdmin,30));
+
+/* ---------- Орби: код и дизайн ---------- */
+const codeStore={};let codeN=0;
+const TASKRU={hello:'hello world',calc:'калькулятор',guess:'угадай число',fizzbuzz:'fizzbuzz',fib:'фибоначчи',factorial:'факториал',prime:'простые числа',sort:'сортировка',palindrome:'палиндром',password:'генератор пароля',todo:'список дел',snake:'змейка',clock:'часы',timer:'таймер',fetch:'запрос к api',file:'чтение файла',tgbot:'телеграм бот',dsbot:'дискорд бот',rbxdoor:'дверь',rbxlava:'лава',rbxstats:'leaderstats',move:'движение',class:'класс ооп',sqltable:'таблица sql',sum:'сумма массива'};
+function codeBlock(code,lang,runnable){const id='c'+(++codeN);codeStore[id]=code;
+  return `<div class="cb"><div class="cbh"><span>${esc(Code.LNAME[lang]||lang||'Код')}</span>${runnable?`<button type="button" data-run="${id}">Запустить</button>`:''}<button type="button" data-copy="${id}">Копировать</button></div><pre class="code"><code>${Code.highlight(code,lang)}</code></pre></div>`}
+function mountPreview(el,css,html){if(!el||!el.attachShadow)return;const sh=el.attachShadow({mode:'open'});
+  sh.innerHTML=`<style>:host{display:block}${css}.w{min-height:0}</style><div class="w">${html.replace(/\son\w+="[^"]*"/g,'')}</div>`;
+  sh.addEventListener('submit',e=>e.preventDefault(),true);sh.addEventListener('click',e=>{const a=e.target.closest&&e.target.closest('a');if(a)e.preventDefault()},true)}
+function renderDesign(p){const d=Code.design(p);bot.codeCtx={design:{type:p.type,style:p.style,color:p.color,brand:d.brand}};
+  const pid='p'+(++codeN);
+  const node=say(`<h4>Дизайн: ${esc(Code.TNAME[p.type]||'страница')} · ${esc(Code.SNAME[p.style]||p.style)}</h4><p>Собрал ${esc(({landing:'лендинг',login:'форму входа',pricing:'тарифы',profile:'профиль',navbar:'меню',card:'карточку',button:'кнопки'})[p.type]||'страницу')} для «${esc(d.brand)}». Можно менять стиль и цвет кнопками ниже, а код скопировать.</p><div class="pv" data-pv="${pid}"></div><details class="dc"><summary>Показать код (HTML + CSS)</summary>${codeBlock(d.doc,'html',true)}</details>`+
+    chips(['Другой вариант','Тёмный','Светлый','Стекло','Минимализм','Яркий','Синий','Зелёный','Фиолетовый','Оранжевый','Розовый']),'bot',true);
+  mountPreview(node.querySelector('.pv'),d.css,d.html);bot.intent='design'}
+async function renderCode(p,text,opt){
+  const other=(p.has||[]).filter(l=>l!==p.lang).slice(0,4).map(l=>`Напиши ${TASKRU[p.task]} на ${Code.LNAME[l]}`);
+  if(p.code&&!opt.force){const runnable=p.lang==='html';
+    say(`<p>${pickOne(['Готово! Вот код','Держи код','Написал'])}${p.task?` — ${esc(TASKRU[p.task])}`:''} на <b>${esc(Code.LNAME[p.lang]||p.lang)}</b>${p.want&&p.want!==p.lang?` (на ${esc(Code.LNAME[p.want]||p.want)} у меня пока нет, могу поискать в интернете)`:''}.</p>`+codeBlock(p.code,p.lang,runnable)+
+      (runnable?'<p class="src">Нажми «Запустить», чтобы открыть программу прямо здесь.</p>':'')+chips([...other,...(p.want&&p.want!==p.lang?[{label:'Поискать на '+(Code.LNAME[p.want]||p.want),attr:`data-force="${esc(text)}"`}]:[])]),'bot',true);
+    bot.intent='code';return}
+  /* память → интернет */
+  if(!opt.force){const mem=recall(text);if(mem&&mem.d.kind==='code')return renderMemory(mem,text)}
+  if(bot.busy)return;bot.busy=true;$('#botSend').disabled=true;
+  const L=p.want||p.lang,lname=L?Code.LNAME[L]||L:'';
+  const words=Brain.keyStems(text).filter(w=>!/^(напиш|сдела|код|скрипт|программ|python|питон|javascript|java|html)/.test(w));
+  const st=say(`Ищу код в интернете${lname?' на '+esc(lname):''}<span class="typing"><i></i><i></i><i></i></span>`);
+  let res=[];
+  try{const mcp=await use('mcp');if(!mcp)throw {code:'no_mcp'};
+    const q=text.replace(/^(напиши|сделай|создай|покажи|дай)\s+(мне\s+)?/i,'').replace(/\s+/g,' ').trim().split(' ').slice(0,6).join(' ');
+    const r=await mcp.callTool('Parallel Search','web_search',{objective:'Рабочий пример кода: '+text,search_queries:[q+' пример кода',(q+' code example').replace(/\s+/g,' ')],session_id:SID},{cache:{staleTime:600000,gcTime:3600000}});
+    let pl=r&&r.payload;if(typeof pl==='string'){try{pl=JSON.parse(pl)}catch(x){pl=null}}res=(pl&&Array.isArray(pl.results))?pl.results:[]}
+  catch(e){st.innerHTML=esc(errText(e));bot.busy=false;$('#botSend').disabled=false;return}
+  const found=Code.fromWeb(res,L,words);st.remove();bot.busy=false;$('#botSend').disabled=false;
+  if(!found.length)return say(`<p>Не нашёл готового кода для этого. Научи меня — напиши:</p><p><b>запомни код для ${esc(text.slice(0,40))}:</b> и дальше сам код. Я запомню его для всех.</p>`);
+  const f=found[0],stems=Brain.keyStems(text),id=idOf('c',stems);
+  say(`<p>Нашёл пример кода${f.lang?` на <b>${esc(Code.LNAME[f.lang]||f.lang)}</b>`:''} на сайте ${esc(f.host)}:</p>`+codeBlock(f.code,f.lang,f.lang==='html')+srcList([{host:f.host,url:f.url}])+fb(id)+
+    chips(found.length>1?[{label:'Другой пример',attr:`data-alt="${esc(text)}"`}]:[]),'bot',true);
+  bot.alt={text,list:found,i:0};bot.intent='code';
+  if(stems.length)remember(id,{q:text.slice(0,200),st:stems.slice(0,24),a:f.code.slice(0,6000),lang:f.lang||'',short:'',src:[{host:f.host,url:f.url}],by:S.myId,kind:'code',at:Date.now(),v:{}})}
+async function teachCode(ct){if(!canLearn())return say('<p>Учить меня коду можно после входа в аккаунт с доступом «Участник».</p>');
+  const st=Brain.keyStems(ct.task);if(!st.length)return say('<p>Напиши, для чего этот код: «запомни код для калькулятора на python: …»</p>');
+  try{await S.db.collection('brain/v1/qa').doc(idOf('c',st)).set({q:ct.task.slice(0,200),st:st.slice(0,24),a:ct.code.slice(0,6000),lang:Code.detect(ct.code)||'',short:'',src:[],by:S.myId,kind:'code',at:Date.now(),v:{}});
+    say(`<p>Запомнил код для «${esc(ct.task)}»! Теперь любой, кто попросит такой код, получит его.</p>`+codeBlock(ct.code,Code.detect(ct.code)||''))}catch(e){say('<p>Не получилось сохранить код. Попробуй ещё раз.</p>')}}
+botLog.addEventListener('click',e=>{
+  const c=e.target.closest('[data-copy]');if(c){const code=codeStore[c.dataset.copy]||'';
+    navigator.clipboard.writeText(code).then(()=>{c.textContent='Скопировано';setTimeout(()=>c.textContent='Копировать',1600)}).catch(()=>{const pre=c.closest('.cb').querySelector('pre');const r=document.createRange();r.selectNodeContents(pre);const s=getSelection();s.removeAllRanges();s.addRange(r);c.textContent='Выделено — нажми Ctrl+C'});return}
+  const r=e.target.closest('[data-run]');if(r){const box=r.closest('.cb');let fr=box.nextElementSibling;if(fr&&fr.classList.contains('run')){fr.remove();r.textContent='Запустить';return}
+    fr=document.createElement('iframe');fr.className='run';fr.setAttribute('sandbox','allow-scripts');fr.setAttribute('title','Запуск программы');fr.srcdoc=codeStore[r.dataset.run]||'';box.after(fr);r.textContent='Закрыть';return}
+  const a=e.target.closest('[data-alt]');if(a&&bot.alt){bot.alt.i=(bot.alt.i+1)%bot.alt.list.length;const f=bot.alt.list[bot.alt.i];
+    say(`<p>Вот другой пример с сайта ${esc(f.host)}:</p>`+codeBlock(f.code,f.lang,f.lang==='html')+srcList([{host:f.host,url:f.url}])+chips([{label:'Другой пример',attr:'data-alt="1"'}]),'bot',true)}
+});
+
+
+/* ---------- подключение ---------- */
+(async()=>{
+  const [user,db,room]=await Promise.all([use('user'),use('db'),use('room')]);
+  S.user=user;S.db=db;S.room=room;
+  if(user){try{S.myId=await user.id()}catch(e){}
+    try{S.admin=!!(await user.isOwner())||!!(await user.canEdit())}catch(e){}
+    try{const cw=await user.can('data.write');if(cw===false)readOnly()}catch(e){}}
+  S.ready=true;
+  $('#navAdmin').hidden=!S.admin;route();
+  let prev={};
+  if(db&&S.myId){try{const g=await db.collection('members').doc(S.myId).get();prev=g.exists?(g.data()||{}):{}}catch(e){}}
+  me.nick=typeof prev.nick==='string'?prev.nick:'';$('#nick').value=me.nick;
+  const pc=typeof prev.city==='string'&&cityBy(prev.city);
+  if(pc){const s=S.myId||'me';me.city=pc[0];me.lat=pc[1]+jit(s,0);me.lon=pc[2]+jit(s,8);me.approx=false;rotY=-me.lon*Math.PI/180}
+  if(room){
+    room.presence({lat:me.lat,lon:me.lon,nick:me.nick,city:me.city,id:S.myId}).catch(()=>{});
+    room.onConnection(c=>{$('#liveDot').classList.toggle('off',!c)},()=>{$('#liveDot').classList.add('off')});
+    room.onPeers(ch=>{
+      if(Date.now()-joinedAt>4000)for(const p of ch.joined){if(p.isMe||p.kind!=='viewer')continue;const pr=p.presence||{};
+        if(isFinite(+pr.lat))pings.push({v:ll2v(+pr.lat,+pr.lon),t:performance.now(),col:PAL[hash(p.by||pr.id||p.peer)%PAL.length]});toast('Кто-то зашёл на сайт')}
+      renderOnline();renderAdmin()},()=>{renderOnline()});
+    room.on('ping',m=>{const d=m.data||{};if(!isFinite(+d.lat)||m.sameTab)return;const id=m.by||m.peer;
+      pings.push({v:ll2v(+d.lat,+d.lon),t:performance.now(),col:m.isMe?MECOL:PAL[hash(id)%PAL.length]});
+      toast((m.by?nameById(m.by):'Кто-то')+' отправил сигнал')});
+  }else{$('#liveDot').classList.add('off')}
+  if(!db){readOnly();renderAll();return}
+  db.doc('site/config').onSnapshot(s=>{config=s.exists?s.data():{};renderConfig();if(document.activeElement!==$('#cfgName')&&document.activeElement!==$('#cfgNotice')){$('#cfgName').value=config.name||'ORBIS';$('#cfgNotice').value=config.notice||''}},()=>{});
+  db.collection('members').orderBy('lastSeen','desc').limit(500).onSnapshot(s=>{const m={};for(const d of s.docs)m[d.id]=d.data();members=m;renderAll()},()=>{});
+  if(S.myId&&S.canWrite){
+    try{await db.collection('members').doc(S.myId).set({nick:me.nick,city:me.city,lat:me.lat,lon:me.lon,tz,first:prev.first||Date.now(),lastSeen:Date.now(),visits:(Number(prev.visits)||0)+1})}
+    catch(e){if(e&&e.code==='invalid_argument')readOnly()}
+  }
+  renderAll();
+})();
+}
+</script>
+</body>
+</html>

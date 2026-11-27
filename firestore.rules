@@ -1,0 +1,39 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    // Вставь сюда свой ID (откройте сайт с ?id в конце адреса)
+    function isOwner() { return signedIn() && request.auth.uid in ['ВСТАВЬ_СВОЙ_ID']; }
+
+    // Название сайта и объявление — меняет только владелец
+    match /site/{doc} {
+      allow read: if true;
+      allow write: if isOwner();
+    }
+    // Каждый посетитель пишет только свою запись
+    match /members/{uid} {
+      allow read: if true;
+      allow create, update: if signedIn() && request.auth.uid == uid;
+      allow delete: if isOwner();
+    }
+    // Кто сейчас на сайте
+    match /presence/{tab} {
+      allow read: if true;
+      allow create, update: if signedIn() && request.resource.data.uid == request.auth.uid;
+      allow delete: if signedIn() && (resource.data.uid == request.auth.uid || isOwner());
+    }
+    // Сигналы на глобусе
+    match /events/{id} {
+      allow read: if true;
+      allow create: if signedIn() && request.resource.data.uid == request.auth.uid
+                    && request.resource.data.topic is string && request.resource.data.topic.size() < 40;
+      allow delete: if isOwner();
+    }
+    // Общая память бота Орби: учить могут все, удалять — владелец
+    match /brain/{v}/{col}/{id} {
+      allow read: if true;
+      allow create, update: if signedIn();
+      allow delete: if isOwner();
+    }
+  }
+}
